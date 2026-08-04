@@ -1,0 +1,19 @@
+name: board-game
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: board-game-server:latest
+    restart: unless-stopped
+    ports:
+      - "5080:5080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      MONITOR_ACCESS_KEY: ${MONITOR_ACCESS_KEY:-}
+    volumes:
+      - board-game-data:/app/data
+
+volumes:
+  board-game-data:

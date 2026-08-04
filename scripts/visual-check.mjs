@@ -1,0 +1,209 @@
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const playwrightRoot = process.env.BOARDGAME_PLAYWRIGHT_CORE || 'H:/Board_game_download/edge-boardgame-check/node_modules/playwright-core';
+const { chromium } = require(playwrightRoot);
+const projectRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(?:[A-Za-z]:)/, value => value.slice(1))), '..');
+const output = path.join(projectRoot, 'deploy', 'visual-check');
+const serverUrl = process.env.BOARDGAME_VISUAL_URL || 'http://127.0.0.1:5082';
+const executablePath = process.env.BOARDGAME_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const avatars = ['cat', 'shark', 'snake', 'crab', 'horse', 'donkey', 'camel', 'crocodile', 'dog', 'tiger'];
+
+await fs.mkdir(output, { recursive: true });
+const server = spawn('dotnet', [
+  'run', '--project', 'src/BoardGame.Server/BoardGame.Server.csproj', '--no-build',
+  '--urls', serverUrl
+], { cwd: projectRoot, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+
+async function waitForServer() {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      const response = await fetch(`${serverUrl}/api/health`);
+      if (response.ok) return;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error('Visual-check server did not start.');
+}
+
+async function enter(page, index) {
+  await page.goto(serverUrl, { waitUntil: 'networkidle' });
+  if (index === 0) await page.screenshot({ path: path.join(output, 'identity-desktop.png'), fullPage: true });
+  await page.locator('#nameInput').fill(`视觉玩家${index + 1}`);
+  await page.locator(`input[name="identityAvatar"][value="${avatars[index]}"]`).check({ force: true });
+  await page.locator('#identityForm button[type="submit"]').click();
+  await page.locator('#homeView').waitFor({ state: 'visible' });
+  await page.waitForFunction(() => document.querySelector('#connectionState')?.classList.contains('is-online'));
+}
+
+function overlapReport(selector) {
+  const elements = [...document.querySelectorAll(selector)].filter(element => {
+    const style = getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  });
+  const boxes = elements.map(element => {
+    const rect = element.getBoundingClientRect();
+    return { name: element.textContent.trim().slice(0, 20), left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, area: rect.width * rect.height };
+  });
+  const overlaps = [];
+  boxes.forEach(box => {
+    if (box.left < -1 || box.right > window.innerWidth + 1) {
+      overlaps.push({ outOfBounds: box.name, left: Number(box.left.toFixed(1)), right: Number(box.right.toFixed(1)), viewport: window.innerWidth });
+    }
+  });
+  for (let leftIndex = 0; leftIndex < boxes.length; leftIndex += 1) {
+    for (let rightIndex = leftIndex + 1; rightIndex < boxes.length; rightIndex += 1) {
+      const left = boxes[leftIndex];
+      const right = boxes[rightIndex];
+      const width = Math.max(0, Math.min(left.right, right.right) - Math.max(left.left, right.left));
+      const height = Math.max(0, Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top));
+      const ratio = width * height / Math.min(left.area, right.area);
+      if (ratio > 0.08) overlaps.push({
+        left: left.name,
+        right: right.name,
+        ratio: Number(ratio.toFixed(3)),
+        boxes: [left, right].map(box => ({ left: Number(box.left.toFixed(1)), top: Number(box.top.toFixed(1)), right: Number(box.right.toFixed(1)), bottom: Number(box.bottom.toFixed(1)) }))
+      });
+    }
+  }
+  return overlaps;
+}
+
+async function verifyMockRing(page, kind, count, viewport) {
+  await page.setViewportSize(viewport);
+  await page.evaluate(({ kind, count }) => {
+    const room = eval('appState.room');
+    const players = room.players.slice(0, count).map((player, seatIndex) => ({ ...player, seatIndex }));
+    if (kind === 'waiting') {
+      renderWaitingRoom({ ...room, maxPlayers: count, players });
+    } else {
+      const gamePlayers = room.game.players.slice(0, count).map((player, seatIndex) => ({
+        ...player,
+        seatIndex,
+        isCurrent: seatIndex === 0
+      }));
+      renderGame({
+        ...room,
+        game: {
+          ...room.game,
+          players: gamePlayers,
+          currentPlayerId: gamePlayers[0].playerId,
+          currentPlayerName: gamePlayers[0].name
+        }
+      });
+    }
+  }, { kind, count });
+  await page.waitForTimeout(80);
+  return page.evaluate(overlapReport, kind === 'waiting' ? '#seatList .seat' : '#opponents .opponent');
+}
+
+let browser;
+try {
+  await waitForServer();
+  browser = await chromium.launch({ executablePath, headless: true });
+  const contexts = [];
+  const pages = [];
+  for (let index = 0; index < 10; index += 1) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+    contexts.push(context);
+    const page = await context.newPage();
+    pages.push(page);
+    await enter(page, index);
+    if (index === 0) {
+      for (let click = 0; click < 6; click += 1) await page.locator('#increasePlayers').click();
+      await page.locator('#createRoomButton').click();
+      await page.locator('#roomView').waitFor({ state: 'visible' });
+    } else {
+      const roomCode = (await pages[0].locator('#copyRoomCode').textContent()).trim();
+      await page.locator('#roomCode').fill(roomCode);
+      await page.locator('#joinForm button[type="submit"]').click();
+      await page.locator('#roomView').waitFor({ state: 'visible' });
+    }
+  }
+
+  await pages[0].waitForFunction(() => document.querySelectorAll('#seatList .seat:not(.is-empty)').length === 10);
+  const waitingByCount = {};
+  for (let count = 3; count <= 9; count += 1) {
+    waitingByCount[`${count}-desktop`] = await verifyMockRing(pages[0], 'waiting', count, { width: 1280, height: 800 });
+    waitingByCount[`${count}-mobile`] = await verifyMockRing(pages[0], 'waiting', count, { width: 390, height: 844 });
+  }
+  await pages[0].setViewportSize({ width: 1280, height: 800 });
+  await pages[0].evaluate(() => renderWaitingRoom(eval('appState.room')));
+  await pages[0].waitForTimeout(80);
+  const waitingOverlaps = await pages[0].evaluate(overlapReport, '#seatList .seat');
+  await pages[0].screenshot({ path: path.join(output, 'waiting-10-desktop.png'), fullPage: true });
+  await pages[0].setViewportSize({ width: 390, height: 844 });
+  await pages[0].waitForTimeout(80);
+  const waitingMobileOverlaps = await pages[0].evaluate(overlapReport, '#seatList .seat');
+  await pages[0].screenshot({ path: path.join(output, 'waiting-10-mobile.png'), fullPage: true });
+  await pages[0].setViewportSize({ width: 1280, height: 800 });
+
+  await Promise.all(pages.map(page => page.locator('#readyButton').click()));
+  await pages[0].waitForFunction(() => !document.querySelector('#startButton').disabled);
+  await pages[0].locator('#startButton').click();
+  await Promise.all(pages.map(page => page.locator('#gameView').waitFor({ state: 'visible' })));
+  const gameByCount = {};
+  for (let count = 3; count <= 9; count += 1) {
+    gameByCount[`${count}-desktop`] = await verifyMockRing(pages[0], 'game', count, { width: 1280, height: 800 });
+    gameByCount[`${count}-mobile`] = await verifyMockRing(pages[0], 'game', count, { width: 390, height: 844 });
+  }
+  await pages[0].setViewportSize({ width: 1280, height: 800 });
+  await pages[0].evaluate(() => renderGame(eval('appState.room')));
+  await pages[0].waitForTimeout(80);
+  const gameOverlaps = await pages[0].evaluate(overlapReport, '#opponents .opponent');
+  await pages[0].screenshot({ path: path.join(output, 'game-10-desktop.png') });
+  await pages[0].setViewportSize({ width: 390, height: 844 });
+  await pages[0].waitForTimeout(80);
+  const gameMobileOverlaps = await pages[0].evaluate(overlapReport, '#opponents .opponent');
+  await pages[0].screenshot({ path: path.join(output, 'game-10-mobile.png') });
+  await pages[0].setViewportSize({ width: 1280, height: 800 });
+
+  const currentPage = await (async () => {
+    for (const page of pages) {
+      if ((await page.locator('#turnBadge').textContent()).includes('你的回合')) return page;
+    }
+    throw new Error('Could not find the current player page.');
+  })();
+  const firstCard = currentPage.locator('#hand .card').first();
+  await firstCard.hover();
+  await currentPage.screenshot({ path: path.join(output, 'card-hover-desktop.png') });
+  const cardBox = await firstCard.boundingBox();
+  const handCountBeforeDrag = await currentPage.locator('#hand .card').count();
+  const topCardBeforeDrag = await currentPage.locator('#discardPile').getAttribute('class');
+  const discardBox = await currentPage.locator('#discardPile').boundingBox();
+  await currentPage.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
+  await currentPage.mouse.down();
+  await currentPage.mouse.move(discardBox.x + discardBox.width / 2, discardBox.y + discardBox.height / 2, { steps: 6 });
+  await currentPage.mouse.up();
+  await currentPage.waitForTimeout(250);
+  if (await currentPage.locator('.card-drag-ghost').count()) throw new Error('Card drag ghost did not return cleanly.');
+  if (!(await currentPage.locator('#hand .card.is-selected').count())) throw new Error('Returned card was not selected.');
+  if (await currentPage.locator('#hand .card').count() !== handCountBeforeDrag || await currentPage.locator('#discardPile').getAttribute('class') !== topCardBeforeDrag) {
+    throw new Error('Dragging a card played it without the Play button.');
+  }
+  await currentPage.screenshot({ path: path.join(output, 'card-return-desktop.png') });
+
+  await currentPage.locator('#drawPile').click();
+  await currentPage.locator('#passTurnButton').waitFor({ state: 'visible' });
+  if (!(await currentPage.locator('#drawPile').isDisabled())) throw new Error('Draw pile stayed active after drawing.');
+
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+  const mobilePage = await mobile.newPage();
+  await mobilePage.goto(serverUrl, { waitUntil: 'networkidle' });
+  await mobilePage.screenshot({ path: path.join(output, 'identity-mobile.png'), fullPage: true });
+  await mobile.close();
+
+  const intermediateOverlaps = [...Object.values(waitingByCount), ...Object.values(gameByCount)].flat();
+  if (waitingOverlaps.length || waitingMobileOverlaps.length || gameOverlaps.length || gameMobileOverlaps.length || intermediateOverlaps.length) {
+    throw new Error(`Ring overlap detected: ${JSON.stringify({ waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps })}`);
+  }
+
+  console.log(JSON.stringify({ waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps, screenshots: output }, null, 2));
+  await Promise.all(contexts.map(context => context.close()));
+} finally {
+  if (browser) await browser.close();
+  server.kill();
+}

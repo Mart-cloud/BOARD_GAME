@@ -1,0 +1,339 @@
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using BoardGame.Server;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging.Abstractions;
+
+RoomIdleMaintenanceClosesRoom();
+Console.WriteLine("PASS  idle room closed after ten minutes");
+
+var baseUrl = args.FirstOrDefault() ?? "http://127.0.0.1:5080";
+var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
+var suffix = Guid.NewGuid().ToString("N")[..6];
+
+var hostIdentity = await CreateGuestAsync(http, $"房主-{suffix}", "cat");
+var guestIdentity = await CreateGuestAsync(http, $"玩家-{suffix}", "shark");
+await using var host = await TestClient.ConnectAsync(baseUrl, hostIdentity);
+await using var guest = await TestClient.ConnectAsync(baseUrl, guestIdentity);
+
+await host.ExpectAsync(root => TypeOf(root) == "connection.ready", "host connection.ready");
+await guest.ExpectAsync(root => TypeOf(root) == "connection.ready", "guest connection.ready");
+
+await host.SendAsync("room.create", new { maxPlayers = 10 });
+var hostRoom = await host.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot",
+    "host room snapshot after create");
+var roomCode = hostRoom.GetProperty("payload").GetProperty("code").GetString()
+    ?? throw new InvalidOperationException("Room code was missing.");
+if (hostRoom.GetProperty("payload").GetProperty("maxPlayers").GetInt32() != 10 ||
+    AvatarOf(hostRoom, hostIdentity.PlayerId) != "cat")
+{
+    throw new InvalidOperationException("Ten-player capacity or host avatar was not preserved.");
+}
+Console.WriteLine($"PASS  created room {roomCode}");
+
+await guest.SendAsync("room.join", new { code = roomCode });
+var joined = await guest.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" && PlayerCount(root) == 2,
+    "guest room snapshot after join");
+await host.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" && PlayerCount(root) == 2,
+    "host sees joined guest");
+if (AvatarOf(joined, guestIdentity.PlayerId) != "shark")
+{
+    throw new InvalidOperationException("Guest avatar was not propagated to the room.");
+}
+Console.WriteLine("PASS  second player joined");
+
+var hostSeat = SeatOf(joined, hostIdentity.PlayerId);
+var guestSeat = SeatOf(joined, guestIdentity.PlayerId);
+await guest.SendAsync("room.changeSeat", new { seatIndex = hostSeat });
+await guest.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" &&
+            SeatOf(root, guestIdentity.PlayerId) == hostSeat &&
+            SeatOf(root, hostIdentity.PlayerId) == guestSeat,
+    "players swapped seats");
+Console.WriteLine("PASS  waiting players swapped seats");
+
+await host.SendAsync("room.ready", new { ready = true });
+await guest.SendAsync("room.ready", new { ready = true });
+await host.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" && ReadyCount(root) == 2,
+    "both players ready");
+Console.WriteLine("PASS  both players ready");
+
+await host.SendAsync("room.start", new { });
+var started = await host.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" &&
+            root.GetProperty("payload").GetProperty("status").GetString() == "playing",
+    "match started");
+var game = started.GetProperty("payload").GetProperty("game");
+if (game.GetProperty("pendingDrawCount").GetInt32() != 0 ||
+    game.GetProperty("mustPlayAfterPenalty").GetBoolean() ||
+    !IsNullOrMissing(game, "drawnCardId"))
+{
+    throw new InvalidOperationException("A new match returned invalid draw-penalty state.");
+}
+var currentPlayerId = game.GetProperty("currentPlayerId").GetString();
+var startingVersion = game.GetProperty("version").GetInt64();
+Console.WriteLine("PASS  match started with private hands");
+
+var currentClient = currentPlayerId == hostIdentity.PlayerId ? host : guest;
+await currentClient.SendAsync("game.draw", new { expectedVersion = startingVersion });
+var advanced = await currentClient.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" &&
+            root.GetProperty("payload").TryGetProperty("game", out var drawnGame) &&
+            drawnGame.ValueKind == JsonValueKind.Object &&
+            drawnGame.GetProperty("version").GetInt64() > startingVersion &&
+            drawnGame.GetProperty("currentPlayerId").GetString() == currentPlayerId &&
+            drawnGame.GetProperty("drawnCardId").ValueKind == JsonValueKind.String,
+    "game version advanced after draw");
+var newVersion = advanced.GetProperty("payload").GetProperty("game").GetProperty("version").GetInt64();
+Console.WriteLine($"PASS  normal draw kept the turn and exposed only the drawn card ({startingVersion} -> {newVersion})");
+
+await currentClient.SendAsync("game.pass", new { expectedVersion = newVersion });
+var passed = await currentClient.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" &&
+            root.GetProperty("payload").TryGetProperty("game", out var passedGame) &&
+            passedGame.ValueKind == JsonValueKind.Object &&
+            passedGame.GetProperty("version").GetInt64() > newVersion &&
+            passedGame.GetProperty("currentPlayerId").GetString() != currentPlayerId &&
+            IsNullOrMissing(passedGame, "drawnCardId"),
+    "pass after drawing advanced the turn");
+Console.WriteLine("PASS  passing the newly drawn card advanced the turn");
+
+var passedGame = passed.GetProperty("payload").GetProperty("game");
+var passedVersion = passedGame.GetProperty("version").GetInt64();
+var voter = ReferenceEquals(currentClient, host) ? guest : host;
+await currentClient.SendAsync("game.requestEnd", new { expectedVersion = passedVersion });
+var voteStarted = await currentClient.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" &&
+            root.GetProperty("payload").GetProperty("game").TryGetProperty("endVote", out var vote) &&
+            vote.ValueKind == JsonValueKind.Object &&
+            vote.GetProperty("approvedPlayerIds").GetArrayLength() == 1,
+    "end-match vote started with initiator approval");
+var voteVersion = voteStarted.GetProperty("payload").GetProperty("game").GetProperty("version").GetInt64();
+Console.WriteLine("PASS  end-match vote started with initiator approval");
+
+await voter.SendAsync("game.voteEnd", new { approve = true, expectedVersion = voteVersion });
+var finished = await voter.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" &&
+            root.GetProperty("payload").GetProperty("status").GetString() == "finished" &&
+            root.GetProperty("payload").GetProperty("game").GetProperty("endReason").GetString() == "vote" &&
+            IsNullOrMissing(root.GetProperty("payload").GetProperty("game"), "winnerId"),
+    "unanimous end vote finished without a winner");
+Console.WriteLine("PASS  unanimous end vote finished without a winner");
+
+if (ReadyCount(finished) != 0)
+{
+    throw new InvalidOperationException("Players remained ready after the match finished.");
+}
+var finishedMatchId = finished.GetProperty("payload").GetProperty("game").GetProperty("matchId").GetString();
+Console.WriteLine("PASS  finished match reset every player's ready state");
+
+await host.SendAsync("room.ready", new { ready = true });
+await host.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" && ReadyCount(root) == 1,
+    "host ready after match");
+await host.SendAsync("room.start", new { });
+await host.ExpectAsync(
+    root => TypeOf(root) == "command.error" &&
+            root.GetProperty("payload").GetProperty("code").GetString() == "players_not_ready",
+    "start rejected until every player is ready");
+Console.WriteLine("PASS  host cannot restart until every player is ready");
+
+await guest.SendAsync("room.ready", new { ready = true });
+await host.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" && ReadyCount(root) == 2,
+    "both players ready after match");
+await host.SendAsync("room.start", new { });
+await host.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" &&
+            root.GetProperty("payload").GetProperty("status").GetString() == "playing" &&
+            root.GetProperty("payload").GetProperty("game").GetProperty("matchId").GetString() != finishedMatchId,
+    "new match started after every player readied again");
+Console.WriteLine("PASS  host started a new match after every player readied again");
+
+Console.WriteLine("\n13/13 integration checks passed.");
+return 0;
+
+static async Task<GuestIdentity> CreateGuestAsync(HttpClient http, string name, string avatarId)
+{
+    using var response = await http.PostAsync(
+        "/api/guest",
+        new StringContent(JsonSerializer.Serialize(new { name, avatarId }), Encoding.UTF8, "application/json"));
+    response.EnsureSuccessStatusCode();
+    var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    return new GuestIdentity(
+        json.RootElement.GetProperty("playerId").GetString()!,
+        json.RootElement.GetProperty("token").GetString()!,
+        json.RootElement.GetProperty("avatarId").GetString()!);
+}
+
+static string? TypeOf(JsonElement root) => root.TryGetProperty("type", out var value) ? value.GetString() : null;
+
+static int PlayerCount(JsonElement root) =>
+    root.GetProperty("payload").GetProperty("players").GetArrayLength();
+
+static int ReadyCount(JsonElement root) =>
+    root.GetProperty("payload").GetProperty("players").EnumerateArray().Count(player => player.GetProperty("ready").GetBoolean());
+
+static int SeatOf(JsonElement root, string playerId) =>
+    root.GetProperty("payload").GetProperty("players").EnumerateArray()
+        .Single(player => player.GetProperty("playerId").GetString() == playerId)
+        .GetProperty("seatIndex").GetInt32();
+
+static string? AvatarOf(JsonElement root, string playerId) =>
+    root.GetProperty("payload").GetProperty("players").EnumerateArray()
+        .Single(player => player.GetProperty("playerId").GetString() == playerId)
+        .GetProperty("avatarId").GetString();
+
+static bool IsNullOrMissing(JsonElement element, string propertyName) =>
+    !element.TryGetProperty(propertyName, out var value) || value.ValueKind == JsonValueKind.Null;
+
+static void RoomIdleMaintenanceClosesRoom()
+{
+    var contentRoot = Path.Combine(AppContext.BaseDirectory, $"idle-room-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(contentRoot);
+    try
+    {
+        var environment = new TestWebHostEnvironment(contentRoot);
+        var store = new FileStore(environment);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Game:RoomIdleMinutes"] = "10"
+            })
+            .Build();
+        var rooms = new RoomService(store, configuration, NullLogger<RoomService>.Instance);
+        var guest = new BoardGame.Server.GuestIdentity
+        {
+            PlayerId = "idle-player",
+            Token = "idle-token",
+            Name = "Idle Player",
+            LastSeenUtc = DateTimeOffset.UtcNow
+        };
+
+        var created = rooms.CreateRoom(guest, 4);
+        if (!created.Success || created.RoomCode is null)
+        {
+            throw new InvalidOperationException("Failed to create idle-room test fixture.");
+        }
+
+        var activity = DateTimeOffset.UtcNow;
+        var early = rooms.ProcessMaintenance(activity.AddMinutes(9));
+        if (early.ClosedRooms.Count != 0 || rooms.GetRoomCode(guest.PlayerId) != created.RoomCode)
+        {
+            throw new InvalidOperationException("Room closed before the ten-minute idle limit.");
+        }
+
+        var expired = rooms.ProcessMaintenance(activity.AddMinutes(11));
+        if (expired.ClosedRooms.Count != 1 ||
+            expired.ClosedRooms[0].RoomCode != created.RoomCode ||
+            rooms.GetRoomCode(guest.PlayerId) is not null)
+        {
+            throw new InvalidOperationException("Idle room was not closed after ten minutes.");
+        }
+    }
+    finally
+    {
+        Directory.Delete(contentRoot, recursive: true);
+    }
+}
+
+internal sealed record GuestIdentity(string PlayerId, string Token, string AvatarId);
+
+internal sealed class TestWebHostEnvironment(string contentRootPath) : IWebHostEnvironment
+{
+    public string ApplicationName { get; set; } = "BoardGame.IntegrationTests";
+    public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+    public string WebRootPath { get; set; } = contentRootPath;
+    public string EnvironmentName { get; set; } = "Testing";
+    public string ContentRootPath { get; set; } = contentRootPath;
+    public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+}
+
+internal sealed class TestClient : IAsyncDisposable
+{
+    private readonly ClientWebSocket _socket = new();
+    private readonly byte[] _buffer = new byte[32 * 1024];
+
+    private TestClient()
+    {
+    }
+
+    public static async Task<TestClient> ConnectAsync(string baseUrl, GuestIdentity identity)
+    {
+        var client = new TestClient();
+        var uri = new Uri(baseUrl.Replace("http://", "ws://", StringComparison.OrdinalIgnoreCase)
+            .Replace("https://", "wss://", StringComparison.OrdinalIgnoreCase) + $"/ws?token={identity.Token}");
+        await client._socket.ConnectAsync(uri, CancellationToken.None);
+        return client;
+    }
+
+    public Task SendAsync(string type, object payload)
+    {
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            type,
+            requestId = Guid.NewGuid().ToString("N"),
+            payload
+        }));
+        return _socket.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
+    }
+
+    public async Task<JsonElement> ExpectAsync(Func<JsonElement, bool> predicate, string description)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while (!timeout.IsCancellationRequested)
+        {
+            var json = await ReceiveAsync(timeout.Token);
+            if (predicate(json.RootElement))
+            {
+                return json.RootElement.Clone();
+            }
+        }
+
+        throw new TimeoutException($"Timed out waiting for {description}.");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_socket.State == WebSocketState.Open)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try
+            {
+                await _socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Test complete", timeout.Token);
+            }
+            catch (WebSocketException)
+            {
+                _socket.Abort();
+            }
+            catch (OperationCanceledException)
+            {
+                _socket.Abort();
+            }
+        }
+        _socket.Dispose();
+    }
+
+    private async Task<JsonDocument> ReceiveAsync(CancellationToken cancellationToken)
+    {
+        using var stream = new MemoryStream();
+        WebSocketReceiveResult result;
+        do
+        {
+            result = await _socket.ReceiveAsync(_buffer, cancellationToken);
+            if (result.MessageType == WebSocketMessageType.Close)
+            {
+                throw new WebSocketException("Server closed the test connection.");
+            }
+            stream.Write(_buffer, 0, result.Count);
+        } while (!result.EndOfMessage);
+        return JsonDocument.Parse(stream.ToArray());
+    }
+}

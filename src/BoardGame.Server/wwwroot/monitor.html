@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>好友牌局 · 服务器监控</title>
+  <link rel="icon" href="/assets/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/monitor.css">
+</head>
+<body>
+  <header class="monitor-header">
+    <div class="brand-block">
+      <img src="/assets/app-icon.svg" alt="">
+      <div><strong>好友牌局</strong><span>服务器监控</span></div>
+    </div>
+    <div id="connectionStatus" class="connection-status is-loading"><i></i><span>读取中</span></div>
+  </header>
+
+  <main>
+    <section class="overview" aria-labelledby="overviewTitle">
+      <div class="section-title">
+        <div><p>SERVER OVERVIEW</p><h1 id="overviewTitle">运行概览</h1></div>
+        <time id="updatedAt">--</time>
+      </div>
+      <div class="metric-grid">
+        <article class="metric metric-rooms"><span>现存房间</span><strong id="roomCount">--</strong><small>ROOMS</small></article>
+        <article class="metric metric-guests"><span>已保存游客</span><strong id="guestCount">--</strong><small>GUESTS</small></article>
+        <article class="metric"><span>在线玩家</span><strong id="connectedCount">--</strong><small>ONLINE</small></article>
+        <article class="metric"><span>清理候选</span><strong id="staleGuestCount">--</strong><small>30D OFFLINE</small></article>
+      </div>
+      <div class="room-distribution" aria-label="房间状态分布">
+        <div><span>等待中</span><strong id="waitingCount">0</strong><i class="bar waiting" id="waitingBar"></i></div>
+        <div><span>对局中</span><strong id="playingCount">0</strong><i class="bar playing" id="playingBar"></i></div>
+        <div><span>已结束</span><strong id="finishedCount">0</strong><i class="bar finished" id="finishedBar"></i></div>
+      </div>
+    </section>
+
+    <section class="data-section" aria-labelledby="roomsTitle">
+      <div class="section-title compact">
+        <div><p>ROOM INVENTORY</p><h2 id="roomsTitle">房间明细</h2></div>
+        <span id="roomSummary">0 个房间</span>
+      </div>
+      <div id="roomList" class="room-list"></div>
+      <p id="emptyRooms" class="empty-state" hidden>当前没有保存中的房间。</p>
+    </section>
+
+    <section class="data-section" aria-labelledby="guestsTitle">
+      <div class="section-title compact guest-heading">
+        <div><p>GUEST INVENTORY</p><h2 id="guestsTitle">游客明细</h2></div>
+        <label class="search-field">
+          <span>筛选</span>
+          <input id="guestSearch" type="search" placeholder="昵称 / 玩家 ID / 房间号" autocomplete="off">
+        </label>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>游客</th><th>玩家 ID</th><th>所在房间</th><th>最后访问</th><th>状态</th></tr></thead>
+          <tbody id="guestRows"></tbody>
+        </table>
+      </div>
+      <p id="emptyGuests" class="empty-state" hidden>没有符合条件的游客。</p>
+    </section>
+  </main>
+
+  <template id="roomTemplate">
+    <article class="room-item">
+      <header><div><strong class="room-code"></strong><span class="room-status"></span></div><time class="room-activity"></time></header>
+      <dl class="room-meta">
+        <div><dt>人数</dt><dd class="room-player-count"></dd></div>
+        <div><dt>创建时间</dt><dd class="room-created"></dd></div>
+        <div><dt>最后更新</dt><dd class="room-updated"></dd></div>
+      </dl>
+      <div class="room-players"></div>
+    </article>
+  </template>
+
+  <script src="/monitor.js" defer></script>
+</body>
+</html>

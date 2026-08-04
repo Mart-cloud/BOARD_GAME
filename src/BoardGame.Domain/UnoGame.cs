@@ -1,0 +1,614 @@
+namespace BoardGame.Domain;
+
+public enum MatchStatus
+{
+    Playing,
+    Finished
+}
+
+public sealed class UnoPlayer
+{
+    public required string PlayerId { get; set; }
+    public required string Name { get; set; }
+    public List<UnoCard> Hand { get; set; } = [];
+}
+
+public sealed class EndMatchVote
+{
+    public required string InitiatorPlayerId { get; set; }
+    public List<string> ApprovedPlayerIds { get; set; } = [];
+    public DateTimeOffset DeadlineUtc { get; set; }
+}
+
+public sealed record GameActionResult(
+    bool Success,
+    string? ErrorCode = null,
+    string? Message = null,
+    IReadOnlyList<string>? Events = null)
+{
+    public static GameActionResult Fail(string code, string message) =>
+        new(false, code, message, []);
+
+    public static GameActionResult Ok(params string[] events) =>
+        new(true, Events: events);
+}
+
+public sealed class UnoGame
+{
+    public const int EndVoteSeconds = 20;
+
+    public string MatchId { get; set; } = string.Empty;
+    public List<UnoPlayer> Players { get; set; } = [];
+    public List<UnoCard> DrawPile { get; set; } = [];
+    public List<UnoCard> DiscardPile { get; set; } = [];
+    public int CurrentPlayerIndex { get; set; }
+    public int Direction { get; set; } = 1;
+    public CardColor ActiveColor { get; set; }
+    public long Version { get; set; } = 1;
+    public long TurnSequence { get; set; } = 1;
+    public long ShuffleCount { get; set; }
+    public string? LastPlayedByPlayerId { get; set; }
+    public MatchStatus Status { get; set; } = MatchStatus.Playing;
+    public string? WinnerId { get; set; }
+    public string? EndReason { get; set; }
+    public DateTimeOffset TurnDeadlineUtc { get; set; }
+    public int TurnSeconds { get; set; } = 45;
+    public int PendingDrawCount { get; set; }
+    public bool MustPlayAfterPenalty { get; set; }
+    public string? DrawnCardId { get; set; }
+    public List<string> UnoChallengeTargetPlayerIds { get; set; } = [];
+    public EndMatchVote? EndVote { get; set; }
+    public Dictionary<string, DateTimeOffset> EndRequestCooldownUntilUtc { get; set; } = [];
+
+    public UnoCard TopCard => DiscardPile[^1];
+    public string CurrentPlayerId => Players[CurrentPlayerIndex].PlayerId;
+
+    public static UnoGame Create(
+        string matchId,
+        IReadOnlyList<(string PlayerId, string Name)> players,
+        Random? random = null,
+        DateTimeOffset? now = null,
+        int turnSeconds = 45)
+    {
+        if (players.Count is < 2 or > 10)
+        {
+            throw new ArgumentOutOfRangeException(nameof(players), "UNO requires two to ten players.");
+        }
+
+        var rng = random ?? Random.Shared;
+        var deck = UnoDeck.Create();
+        Shuffle(deck, rng);
+
+        var game = new UnoGame
+        {
+            MatchId = matchId,
+            Players = players.Select(player => new UnoPlayer
+            {
+                PlayerId = player.PlayerId,
+                Name = player.Name
+            }).ToList(),
+            DrawPile = deck,
+            TurnSeconds = turnSeconds
+        };
+
+        for (var round = 0; round < 7; round++)
+        {
+            foreach (var player in game.Players)
+            {
+                player.Hand.Add(game.PopDrawCard(rng));
+            }
+        }
+
+        var openingIndex = game.DrawPile.FindLastIndex(card => card.Kind == CardKind.Number);
+        if (openingIndex < 0)
+        {
+            throw new InvalidOperationException("The deck does not contain an opening number card.");
+        }
+
+        (game.DrawPile[openingIndex], game.DrawPile[^1]) =
+            (game.DrawPile[^1], game.DrawPile[openingIndex]);
+        var openingCard = game.PopDrawCard(rng);
+        game.DiscardPile.Add(openingCard);
+        game.ActiveColor = openingCard.Color!.Value;
+        game.TurnDeadlineUtc = (now ?? DateTimeOffset.UtcNow).AddSeconds(turnSeconds);
+        return game;
+    }
+
+    public bool CanPlay(UnoCard card, UnoPlayer player)
+    {
+        if (player.Hand.Count == 1 && card.Kind != CardKind.Number)
+        {
+            return false;
+        }
+
+        if (PendingDrawCount > 0)
+        {
+            return TopCard.Kind switch
+            {
+                CardKind.DrawTwo => card.Kind is CardKind.DrawTwo or CardKind.WildDrawFour,
+                CardKind.WildDrawFour => card.Kind == CardKind.WildDrawFour,
+                _ => false
+            };
+        }
+
+        if (DrawnCardId is not null && card.Id != DrawnCardId)
+        {
+            return false;
+        }
+
+        if (card.Kind is CardKind.Wild or CardKind.WildDrawFour)
+        {
+            return true;
+        }
+
+        return card.Color == ActiveColor ||
+               (card.Kind == CardKind.Number &&
+                TopCard.Kind == CardKind.Number &&
+                card.Number == TopCard.Number) ||
+               (card.Kind != CardKind.Number && card.Kind == TopCard.Kind);
+    }
+
+    public GameActionResult PlayCard(
+        string playerId,
+        string cardId,
+        CardColor? chosenColor,
+        bool declareUno,
+        DateTimeOffset? now = null,
+        Random? random = null)
+    {
+        var turnError = ValidateTurn(playerId);
+        if (turnError is not null)
+        {
+            return turnError;
+        }
+
+        var player = Players[CurrentPlayerIndex];
+        var card = player.Hand.FirstOrDefault(candidate => candidate.Id == cardId);
+        if (card is null)
+        {
+            return GameActionResult.Fail("card_not_owned", "You do not own that card.");
+        }
+
+        if (player.Hand.Count == 1 && card.Kind != CardKind.Number)
+        {
+            return GameActionResult.Fail(
+                "last_card_must_be_number",
+                "The final card must be a number card.");
+        }
+
+        if (!CanPlay(card, player))
+        {
+            return GameActionResult.Fail("card_not_playable", "That card cannot be played now.");
+        }
+
+        var isWild = card.Kind is CardKind.Wild or CardKind.WildDrawFour;
+        if (isWild && chosenColor is null)
+        {
+            return GameActionResult.Fail("color_required", "Choose a color for the wild card.");
+        }
+
+        var continuedAfterPenalty = MustPlayAfterPenalty;
+        var playedDrawnCard = DrawnCardId == card.Id;
+        MustPlayAfterPenalty = false;
+        DrawnCardId = null;
+        player.Hand.Remove(card);
+        DiscardPile.Add(card);
+        LastPlayedByPlayerId = player.PlayerId;
+        ActiveColor = chosenColor ?? card.Color!.Value;
+
+        var events = new List<string> { "card_played" };
+        if (continuedAfterPenalty)
+        {
+            events.Add("post_penalty_card_played");
+        }
+        if (playedDrawnCard)
+        {
+            events.Add("drawn_card_played");
+        }
+
+        UnoChallengeTargetPlayerIds.RemoveAll(candidate => candidate == player.PlayerId);
+        if (player.Hand.Count == 1)
+        {
+            if (declareUno)
+            {
+                events.Add("uno_declared");
+            }
+            else
+            {
+                UnoChallengeTargetPlayerIds.Add(player.PlayerId);
+                events.Add("uno_challenge_opened");
+            }
+        }
+
+        if (player.Hand.Count == 0)
+        {
+            Status = MatchStatus.Finished;
+            WinnerId = player.PlayerId;
+            EndReason = "winner";
+            PendingDrawCount = 0;
+            DrawnCardId = null;
+            UnoChallengeTargetPlayerIds.Clear();
+            EndVote = null;
+            Version++;
+            events.Add("match_finished");
+            return new GameActionResult(true, Events: events);
+        }
+
+        switch (card.Kind)
+        {
+            case CardKind.Skip:
+                AdvanceCurrentPlayer(2);
+                events.Add("player_skipped");
+                break;
+            case CardKind.Reverse:
+                Direction *= -1;
+                AdvanceCurrentPlayer(Players.Count == 2 ? 2 : 1);
+                events.Add("direction_reversed");
+                break;
+            case CardKind.DrawTwo:
+            {
+                var wasStacked = PendingDrawCount > 0;
+                PendingDrawCount += 2;
+                AdvanceCurrentPlayer(1);
+                events.Add(wasStacked ? "draw_penalty_stacked" : "draw_penalty_started");
+                break;
+            }
+            case CardKind.WildDrawFour:
+            {
+                var wasStacked = PendingDrawCount > 0;
+                PendingDrawCount += 4;
+                AdvanceCurrentPlayer(1);
+                events.Add(wasStacked ? "draw_penalty_stacked" : "draw_penalty_started");
+                break;
+            }
+            default:
+                AdvanceCurrentPlayer(1);
+                break;
+        }
+
+        CompleteTurn(now);
+        return new GameActionResult(true, Events: events);
+    }
+
+    public GameActionResult ChallengeUno(
+        string challengerPlayerId,
+        string targetPlayerId,
+        Random? random = null)
+    {
+        if (Status != MatchStatus.Playing)
+        {
+            return GameActionResult.Fail("match_finished", "This match has already finished.");
+        }
+
+        var challenger = Players.FirstOrDefault(player => player.PlayerId == challengerPlayerId);
+        var target = Players.FirstOrDefault(player => player.PlayerId == targetPlayerId);
+        if (challenger is null || target is null)
+        {
+            return GameActionResult.Fail("player_not_found", "That player is not in this match.");
+        }
+
+        if (challenger.PlayerId == target.PlayerId)
+        {
+            return GameActionResult.Fail("cannot_challenge_self", "You cannot challenge yourself.");
+        }
+
+        if (!UnoChallengeTargetPlayerIds.Contains(target.PlayerId) || target.Hand.Count != 1)
+        {
+            UnoChallengeTargetPlayerIds.RemoveAll(candidate => candidate == target.PlayerId);
+            return GameActionResult.Fail(
+                "uno_challenge_unavailable",
+                "That player can no longer be challenged.");
+        }
+
+        var rng = random ?? Random.Shared;
+        var challengeSucceeded = target.Hand[0].Kind == CardKind.Number;
+        DrawOneCard(challengeSucceeded ? target : challenger, rng);
+        UnoChallengeTargetPlayerIds.Clear();
+        Version++;
+
+        return GameActionResult.Ok(challengeSucceeded
+            ? "uno_challenge_succeeded"
+            : "uno_challenge_failed");
+    }
+
+    public GameActionResult RequestEndMatch(string playerId, DateTimeOffset? now = null)
+    {
+        if (Status != MatchStatus.Playing)
+        {
+            return GameActionResult.Fail("match_finished", "This match has already finished.");
+        }
+
+        if (Players.All(player => player.PlayerId != playerId))
+        {
+            return GameActionResult.Fail("player_not_found", "That player is not in this match.");
+        }
+
+        var currentTime = now ?? DateTimeOffset.UtcNow;
+        if (EndVote is not null && EndVote.DeadlineUtc > currentTime)
+        {
+            return GameActionResult.Fail("end_vote_active", "An end-match vote is already active.");
+        }
+
+        if (EndRequestCooldownUntilUtc.TryGetValue(playerId, out var cooldownUntil) &&
+            cooldownUntil > currentTime)
+        {
+            return GameActionResult.Fail(
+                "end_request_cooldown",
+                "You must wait before requesting another end-match vote.");
+        }
+
+        var deadline = currentTime.AddSeconds(EndVoteSeconds);
+        EndVote = new EndMatchVote
+        {
+            InitiatorPlayerId = playerId,
+            ApprovedPlayerIds = [playerId],
+            DeadlineUtc = deadline
+        };
+        EndRequestCooldownUntilUtc[playerId] = deadline;
+        Version++;
+        return GameActionResult.Ok("end_vote_started");
+    }
+
+    public GameActionResult VoteToEndMatch(
+        string playerId,
+        bool approve,
+        DateTimeOffset? now = null)
+    {
+        if (Status != MatchStatus.Playing)
+        {
+            return GameActionResult.Fail("match_finished", "This match has already finished.");
+        }
+
+        if (Players.All(player => player.PlayerId != playerId))
+        {
+            return GameActionResult.Fail("player_not_found", "That player is not in this match.");
+        }
+
+        var currentTime = now ?? DateTimeOffset.UtcNow;
+        if (EndVote is null || EndVote.DeadlineUtc <= currentTime)
+        {
+            return GameActionResult.Fail("end_vote_unavailable", "There is no active end-match vote.");
+        }
+
+        if (EndVote.ApprovedPlayerIds.Contains(playerId))
+        {
+            return GameActionResult.Fail("end_vote_already_approved", "You already approved this vote.");
+        }
+
+        if (!approve)
+        {
+            EndVote = null;
+            Version++;
+            return GameActionResult.Ok("end_vote_rejected");
+        }
+
+        EndVote.ApprovedPlayerIds.Add(playerId);
+        if (Players.All(player => EndVote.ApprovedPlayerIds.Contains(player.PlayerId)))
+        {
+            Status = MatchStatus.Finished;
+            WinnerId = null;
+            EndReason = "vote";
+            PendingDrawCount = 0;
+            MustPlayAfterPenalty = false;
+            DrawnCardId = null;
+            UnoChallengeTargetPlayerIds.Clear();
+            EndVote = null;
+            Version++;
+            return GameActionResult.Ok("end_vote_approved", "match_ended_by_vote");
+        }
+
+        Version++;
+        return GameActionResult.Ok("end_vote_approved");
+    }
+
+    public GameActionResult ExpireEndVote(DateTimeOffset now)
+    {
+        if (Status != MatchStatus.Playing || EndVote is null || EndVote.DeadlineUtc > now)
+        {
+            return GameActionResult.Fail("end_vote_not_expired", "The end-match vote has not expired.");
+        }
+
+        EndVote = null;
+        Version++;
+        return GameActionResult.Ok("end_vote_expired");
+    }
+
+    public GameActionResult DrawCard(
+        string playerId,
+        DateTimeOffset? now = null,
+        Random? random = null,
+        bool timedOut = false)
+    {
+        var turnError = ValidateTurn(playerId);
+        if (turnError is not null)
+        {
+            return turnError;
+        }
+
+        var player = Players[CurrentPlayerIndex];
+        var rng = random ?? Random.Shared;
+
+        if (PendingDrawCount > 0)
+        {
+            DrawCards(player, PendingDrawCount, rng);
+            PendingDrawCount = 0;
+
+            if (timedOut)
+            {
+                AdvanceCurrentPlayer(1);
+                CompleteTurn(now);
+                return GameActionResult.Ok("turn_timed_out", "draw_penalty_taken");
+            }
+
+            MustPlayAfterPenalty = true;
+            CompleteTurn(now);
+            return GameActionResult.Ok("draw_penalty_taken", "post_penalty_play_available");
+        }
+
+        if (timedOut)
+        {
+            var events = new List<string> { "turn_timed_out" };
+            if (MustPlayAfterPenalty)
+            {
+                DrawOneCard(player, rng);
+                MustPlayAfterPenalty = false;
+                events.Add("post_penalty_play_declined");
+                events.Add("card_drawn");
+            }
+            else if (DrawnCardId is not null)
+            {
+                DrawnCardId = null;
+                events.Add("drawn_card_declined");
+            }
+            else
+            {
+                DrawOneCard(player, rng);
+                events.Add("card_drawn");
+            }
+
+            AdvanceCurrentPlayer(1);
+            CompleteTurn(now);
+            return new GameActionResult(true, Events: events);
+        }
+
+        if (DrawnCardId is not null)
+        {
+            return GameActionResult.Fail("drawn_card_pending", "Play or pass the newly drawn card.");
+        }
+
+        var drawEvents = new List<string>();
+        if (MustPlayAfterPenalty)
+        {
+            MustPlayAfterPenalty = false;
+            drawEvents.Add("post_penalty_play_declined");
+        }
+
+        var drawnCard = DrawOneCard(player, rng);
+        DrawnCardId = drawnCard.Id;
+        drawEvents.Add("card_drawn");
+        drawEvents.Add(CanPlay(drawnCard, player) ? "drawn_card_playable" : "drawn_card_unplayable");
+        CompleteTurn(now);
+        return new GameActionResult(true, Events: drawEvents);
+    }
+
+    public GameActionResult PassDrawnCard(string playerId, DateTimeOffset? now = null)
+    {
+        var turnError = ValidateTurn(playerId);
+        if (turnError is not null)
+        {
+            return turnError;
+        }
+
+        if (DrawnCardId is null)
+        {
+            return GameActionResult.Fail("nothing_to_pass", "There is no newly drawn card to pass.");
+        }
+
+        DrawnCardId = null;
+        AdvanceCurrentPlayer(1);
+        CompleteTurn(now);
+        return GameActionResult.Ok("drawn_card_declined");
+    }
+
+    public GameActionResult HandleTimeout(DateTimeOffset now, Random? random = null)
+    {
+        if (Status != MatchStatus.Playing || now < TurnDeadlineUtc)
+        {
+            return GameActionResult.Fail("not_timed_out", "The current turn has not timed out.");
+        }
+
+        return DrawCard(CurrentPlayerId, now, random, timedOut: true);
+    }
+
+    private GameActionResult? ValidateTurn(string playerId)
+    {
+        if (Status != MatchStatus.Playing)
+        {
+            return GameActionResult.Fail("match_finished", "This match has already finished.");
+        }
+
+        return CurrentPlayerId == playerId
+            ? null
+            : GameActionResult.Fail("not_your_turn", "It is not your turn.");
+    }
+
+    private void DrawCards(UnoPlayer player, int count, Random random)
+    {
+        for (var index = 0; index < count; index++)
+        {
+            player.Hand.Add(PopDrawCard(random));
+        }
+    }
+
+    private UnoCard DrawOneCard(UnoPlayer player, Random random)
+    {
+        var card = PopDrawCard(random);
+        player.Hand.Add(card);
+        return card;
+    }
+
+    private UnoCard PopDrawCard(Random random)
+    {
+        if (DrawPile.Count == 0)
+        {
+            TryRebuildDrawPile(random);
+        }
+
+        if (DrawPile.Count == 0)
+        {
+            throw new InvalidOperationException("No cards remain to draw.");
+        }
+
+        var index = DrawPile.Count - 1;
+        var card = DrawPile[index];
+        DrawPile.RemoveAt(index);
+        if (DrawPile.Count == 0)
+        {
+            TryRebuildDrawPile(random);
+        }
+        return card;
+    }
+
+    private bool TryRebuildDrawPile(Random random)
+    {
+        if (DiscardPile.Count <= 1)
+        {
+            return false;
+        }
+
+        var topCard = DiscardPile[^1];
+        DrawPile = DiscardPile.Take(DiscardPile.Count - 1).ToList();
+        DiscardPile = [topCard];
+        Shuffle(DrawPile, random);
+        ShuffleCount++;
+        return true;
+    }
+
+    private int AdvanceIndex(int start, int steps)
+    {
+        var value = (start + (Direction * steps)) % Players.Count;
+        return value < 0 ? value + Players.Count : value;
+    }
+
+    private void AdvanceCurrentPlayer(int steps)
+    {
+        CurrentPlayerIndex = AdvanceIndex(CurrentPlayerIndex, steps);
+        TurnSequence++;
+    }
+
+    private void CompleteTurn(DateTimeOffset? now)
+    {
+        UnoChallengeTargetPlayerIds.RemoveAll(playerId => playerId == CurrentPlayerId);
+        Version++;
+        TurnDeadlineUtc = (now ?? DateTimeOffset.UtcNow).AddSeconds(TurnSeconds);
+    }
+
+    private static void Shuffle<T>(IList<T> items, Random random)
+    {
+        for (var index = items.Count - 1; index > 0; index--)
+        {
+            var swapIndex = random.Next(index + 1);
+            (items[index], items[swapIndex]) = (items[swapIndex], items[index]);
+        }
+    }
+}

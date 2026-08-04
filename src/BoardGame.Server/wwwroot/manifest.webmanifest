@@ -1,0 +1,20 @@
+{
+  "name": "好友牌局",
+  "short_name": "牌局",
+  "description": "朋友之间的跨平台 UNO 牌局",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#171a20",
+  "theme_color": "#171a20",
+  "icons": [
+    {
+      "src": "/assets/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
+

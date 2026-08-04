@@ -1,0 +1,640 @@
+using BoardGame.Domain;
+
+var tests = new (string Name, Action Run)[]
+{
+    ("deck contains 108 unique cards", DeckContains108UniqueCards),
+    ("game deals seven cards and opens with a number", GameDealsCorrectly),
+    ("ten-player game deals safely", TenPlayerGameDealsSafely),
+    ("empty draw pile is rebuilt immediately from discarded cards", DrawPileRebuildsImmediately),
+    ("non-current player cannot act", NonCurrentPlayerCannotAct),
+    ("normal draw is optional and only the drawn card may be played", NormalDrawRestrictsPlay),
+    ("an unplayable drawn card waits for pass", UnplayableDrawWaitsForPass),
+    ("wild card requires a selected color", WildRequiresColor),
+    ("wild draw four is always playable on a normal turn", WildDrawFourIsAlwaysPlayable),
+    ("draw two stacks across colors", DrawTwoStacksAcrossColors),
+    ("wild draw four stacks on draw two", WildDrawFourStacksOnDrawTwo),
+    ("wild draw four blocks draw two but accepts another four", WildDrawFourStackRules),
+    ("taking a draw penalty keeps the turn for one play", PenaltyDrawKeepsTurn),
+    ("declining post-penalty play starts a normal draw choice", PostPenaltyDrawWaitsForChoice),
+    ("timing out on a draw penalty draws only the accumulated penalty", PenaltyTimeoutEndsTurn),
+    ("timing out after a normal draw passes without drawing again", DrawnCardTimeoutEndsTurn),
+    ("an action card cannot be played as the final card", ActionCardCannotFinish),
+    ("a number card can be played as the final card", NumberCardCanFinish),
+    ("missing UNO opens a challenge without automatic penalty", MissingUnoOpensChallenge),
+    ("declaring UNO prevents a challenge", DeclaredUnoPreventsChallenge),
+    ("challenging a remaining number card succeeds", NumberCardChallengeSucceeds),
+    ("challenging a remaining action card fails", ActionCardChallengeFails),
+    ("the first UNO challenge closes every challenge window", FirstChallengeClosesEveryWindow),
+    ("UNO challenge expires when the target turn begins", ChallengeExpiresOnTargetTurn),
+    ("end-match request cooldown is per player", EndRequestCooldownIsPerPlayer),
+    ("all players must approve an early end", UnanimousEndVoteFinishesWithoutWinner),
+    ("rejecting an end vote keeps the match running", RejectingEndVoteKeepsMatchRunning),
+    ("an end vote expires after twenty seconds", EndVoteExpiresAfterTwentySeconds),
+    ("two-player reverse gives the same player another turn", ReverseInTwoPlayerGame),
+    ("automated match reaches a winner", AutomatedMatchFinishes)
+};
+
+var failures = new List<string>();
+foreach (var test in tests)
+{
+    try
+    {
+        test.Run();
+        Console.WriteLine($"PASS  {test.Name}");
+    }
+    catch (Exception exception)
+    {
+        failures.Add(test.Name);
+        Console.WriteLine($"FAIL  {test.Name}: {exception.Message}");
+    }
+}
+
+Console.WriteLine($"\n{tests.Length - failures.Count}/{tests.Length} tests passed.");
+return failures.Count == 0 ? 0 : 1;
+
+static UnoGame NewGame(int players = 2, int seed = 7) => UnoGame.Create(
+    "match-test",
+    Enumerable.Range(1, players).Select(i => ($"player-{i}", $"Player {i}")).ToList(),
+    new Random(seed),
+    DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+
+static void DeckContains108UniqueCards()
+{
+    var deck = UnoDeck.Create();
+    Equal(108, deck.Count);
+    Equal(108, deck.Select(card => card.Id).Distinct().Count());
+}
+
+static void GameDealsCorrectly()
+{
+    var game = NewGame(4);
+    True(game.Players.All(player => player.Hand.Count == 7));
+    Equal(CardKind.Number, game.TopCard.Kind);
+    Equal(79, game.DrawPile.Count);
+}
+
+static void TenPlayerGameDealsSafely()
+{
+    var game = NewGame(10, 19);
+    Equal(10, game.Players.Count);
+    True(game.Players.All(player => player.Hand.Count == 7));
+    Equal(37, game.DrawPile.Count);
+}
+
+static void DrawPileRebuildsImmediately()
+{
+    var game = ControlledGame();
+    game.DrawPile = [new UnoCard("last-draw", CardKind.Number, CardColor.Blue, 2)];
+    game.DiscardPile =
+    [
+        new UnoCard("old-red", CardKind.Number, CardColor.Red, 1),
+        new UnoCard("old-green", CardKind.Number, CardColor.Green, 4),
+        new UnoCard("top", CardKind.Number, CardColor.Red, 5)
+    ];
+
+    var result = game.DrawCard(game.CurrentPlayerId, random: new Random(31));
+
+    True(result.Success);
+    Equal(1L, game.ShuffleCount);
+    Equal(2, game.DrawPile.Count);
+    Equal(1, game.DiscardPile.Count);
+    Equal("top", game.TopCard.Id);
+}
+
+static void NonCurrentPlayerCannotAct()
+{
+    var game = NewGame();
+    var result = game.DrawCard("player-2");
+    False(result.Success);
+    Equal("not_your_turn", result.ErrorCode);
+}
+
+static void NormalDrawRestrictsPlay()
+{
+    var game = ControlledGame();
+    var player = game.Players[0];
+    var playableInHand = new UnoCard("existing-red", CardKind.Number, CardColor.Red, 7);
+    var drawn = new UnoCard("drawn-red", CardKind.Number, CardColor.Red, 8);
+    player.Hand = [playableInHand, new UnoCard("filler", CardKind.Number, CardColor.Green, 1)];
+    game.DrawPile.Add(drawn);
+    var before = player.Hand.Count;
+
+    var result = game.DrawCard(player.PlayerId, random: new Random(3));
+    True(result.Success);
+    Equal(before + 1, player.Hand.Count);
+    Equal(player.PlayerId, game.CurrentPlayerId);
+    Equal(drawn.Id, game.DrawnCardId);
+    False(game.CanPlay(playableInHand, player));
+    True(game.CanPlay(drawn, player));
+
+    True(game.PassDrawnCard(player.PlayerId).Success);
+    Equal("player-2", game.CurrentPlayerId);
+    True(game.DrawnCardId is null);
+}
+
+static void UnplayableDrawWaitsForPass()
+{
+    var game = ControlledGame();
+    var player = game.Players[0];
+    var drawn = new UnoCard("drawn-blue", CardKind.Number, CardColor.Blue, 8);
+    game.DrawPile.Add(drawn);
+
+    True(game.DrawCard(player.PlayerId, random: new Random(3)).Success);
+    Equal(player.PlayerId, game.CurrentPlayerId);
+    Equal(drawn.Id, game.DrawnCardId);
+    False(game.CanPlay(drawn, player));
+    False(game.DrawCard(player.PlayerId).Success);
+    True(game.PassDrawnCard(player.PlayerId).Success);
+    Equal("player-2", game.CurrentPlayerId);
+}
+
+static void WildRequiresColor()
+{
+    var game = NewGame();
+    var player = game.Players[0];
+    var wild = new UnoCard("test-wild", CardKind.Wild);
+    player.Hand.Add(wild);
+    var result = game.PlayCard(player.PlayerId, wild.Id, null, true);
+    False(result.Success);
+    Equal("color_required", result.ErrorCode);
+}
+
+static void WildDrawFourIsAlwaysPlayable()
+{
+    var game = NewGame();
+    var player = game.Players[0];
+    player.Hand.Clear();
+    player.Hand.Add(new UnoCard("matching", CardKind.Number, game.ActiveColor, 8));
+    var wildFour = new UnoCard("wild-four", CardKind.WildDrawFour);
+    player.Hand.Add(wildFour);
+    True(game.CanPlay(wildFour, player));
+}
+
+static void DrawTwoStacksAcrossColors()
+{
+    var game = ControlledGame();
+    var first = new UnoCard("red-plus-two", CardKind.DrawTwo, CardColor.Red);
+    var second = new UnoCard("blue-plus-two", CardKind.DrawTwo, CardColor.Blue);
+    game.Players[0].Hand = [first, new UnoCard("first-filler", CardKind.Number, CardColor.Green, 1)];
+    game.Players[1].Hand = [second, new UnoCard("second-filler", CardKind.Number, CardColor.Green, 2)];
+
+    True(game.PlayCard("player-1", first.Id, null, true).Success);
+    Equal(2, game.PendingDrawCount);
+    Equal("player-2", game.CurrentPlayerId);
+    Equal(2, game.Players[1].Hand.Count);
+    True(game.CanPlay(second, game.Players[1]));
+
+    True(game.PlayCard("player-2", second.Id, null, true).Success);
+    Equal(4, game.PendingDrawCount);
+    Equal("player-3", game.CurrentPlayerId);
+}
+
+static void WildDrawFourStacksOnDrawTwo()
+{
+    var game = ControlledGame();
+    var plusTwo = new UnoCard("plus-two", CardKind.DrawTwo, CardColor.Red);
+    var plusFour = new UnoCard("plus-four", CardKind.WildDrawFour);
+    game.Players[0].Hand = [plusTwo, new UnoCard("first-filler", CardKind.Number, CardColor.Green, 1)];
+    game.Players[1].Hand =
+    [
+        plusFour,
+        new UnoCard("matching-color", CardKind.Number, CardColor.Red, 8)
+    ];
+
+    True(game.PlayCard("player-1", plusTwo.Id, null, true).Success);
+    True(game.CanPlay(plusFour, game.Players[1]));
+    True(game.PlayCard("player-2", plusFour.Id, CardColor.Blue, true).Success);
+    Equal(6, game.PendingDrawCount);
+    Equal(CardColor.Blue, game.ActiveColor);
+}
+
+static void WildDrawFourStackRules()
+{
+    var game = ControlledGame();
+    var firstFour = new UnoCard("first-four", CardKind.WildDrawFour);
+    var plusTwo = new UnoCard("blue-plus-two", CardKind.DrawTwo, CardColor.Blue);
+    var secondFour = new UnoCard("second-four", CardKind.WildDrawFour);
+    game.Players[0].Hand = [firstFour, new UnoCard("first-filler", CardKind.Number, CardColor.Green, 1)];
+    game.Players[1].Hand = [plusTwo, secondFour, new UnoCard("second-filler", CardKind.Number, CardColor.Blue, 3)];
+
+    True(game.PlayCard("player-1", firstFour.Id, CardColor.Blue, true).Success);
+    Equal(4, game.PendingDrawCount);
+    False(game.CanPlay(plusTwo, game.Players[1]));
+    True(game.CanPlay(secondFour, game.Players[1]));
+    True(game.PlayCard("player-2", secondFour.Id, CardColor.Yellow, true).Success);
+    Equal(8, game.PendingDrawCount);
+}
+
+static void PenaltyDrawKeepsTurn()
+{
+    var game = ControlledGame();
+    var plusTwo = new UnoCard("plus-two", CardKind.DrawTwo, CardColor.Red);
+    var plusFour = new UnoCard("post-draw-four", CardKind.WildDrawFour);
+    game.Players[0].Hand = [plusTwo, new UnoCard("first-filler", CardKind.Number, CardColor.Green, 1)];
+    game.Players[1].Hand =
+    [
+        plusFour,
+        new UnoCard("matching-color", CardKind.Number, CardColor.Red, 7)
+    ];
+
+    True(game.PlayCard("player-1", plusTwo.Id, null, true).Success);
+    var before = game.Players[1].Hand.Count;
+    True(game.DrawCard("player-2", random: new Random(4)).Success);
+    Equal(before + 2, game.Players[1].Hand.Count);
+    Equal(0, game.PendingDrawCount);
+    True(game.MustPlayAfterPenalty);
+    Equal("player-2", game.CurrentPlayerId);
+    True(game.CanPlay(plusFour, game.Players[1]));
+
+    True(game.PlayCard("player-2", plusFour.Id, CardColor.Green, true).Success);
+    False(game.MustPlayAfterPenalty);
+    Equal(4, game.PendingDrawCount);
+    Equal("player-3", game.CurrentPlayerId);
+}
+
+static void PostPenaltyDrawWaitsForChoice()
+{
+    var game = ControlledGame();
+    var plusTwo = new UnoCard("plus-two", CardKind.DrawTwo, CardColor.Red);
+    game.Players[0].Hand = [plusTwo, new UnoCard("first-filler", CardKind.Number, CardColor.Green, 1)];
+    game.Players[1].Hand = [new UnoCard("second-filler", CardKind.Number, CardColor.Blue, 7)];
+
+    True(game.PlayCard("player-1", plusTwo.Id, null, true).Success);
+    var before = game.Players[1].Hand.Count;
+    True(game.DrawCard("player-2", random: new Random(5)).Success);
+    Equal(before + 2, game.Players[1].Hand.Count);
+    True(game.MustPlayAfterPenalty);
+
+    var ordinaryDraw = new UnoCard("ordinary-draw", CardKind.Number, CardColor.Blue, 4);
+    game.DrawPile.Add(ordinaryDraw);
+    True(game.DrawCard("player-2", random: new Random(6)).Success);
+    Equal(before + 3, game.Players[1].Hand.Count);
+    False(game.MustPlayAfterPenalty);
+    Equal(ordinaryDraw.Id, game.DrawnCardId);
+    Equal("player-2", game.CurrentPlayerId);
+    False(game.CanPlay(game.Players[1].Hand[0], game.Players[1]));
+    False(game.CanPlay(ordinaryDraw, game.Players[1]));
+
+    True(game.PassDrawnCard("player-2").Success);
+    Equal("player-3", game.CurrentPlayerId);
+}
+
+static void PenaltyTimeoutEndsTurn()
+{
+    var game = ControlledGame();
+    var plusTwo = new UnoCard("plus-two", CardKind.DrawTwo, CardColor.Red);
+    game.Players[0].Hand = [plusTwo, new UnoCard("first-filler", CardKind.Number, CardColor.Green, 1)];
+    game.Players[1].Hand = [new UnoCard("second-filler", CardKind.Number, CardColor.Blue, 7)];
+
+    var now = DateTimeOffset.Parse("2026-01-01T00:01:00Z");
+    True(game.PlayCard("player-1", plusTwo.Id, null, true, now.AddSeconds(-60)).Success);
+    var before = game.Players[1].Hand.Count;
+    True(game.HandleTimeout(now, new Random(7)).Success);
+    Equal(before + 2, game.Players[1].Hand.Count);
+    Equal(0, game.PendingDrawCount);
+    False(game.MustPlayAfterPenalty);
+    Equal("player-3", game.CurrentPlayerId);
+}
+
+static void DrawnCardTimeoutEndsTurn()
+{
+    var game = ControlledGame();
+    var now = DateTimeOffset.Parse("2026-01-01T00:01:00Z");
+    var drawn = new UnoCard("drawn-for-timeout", CardKind.Number, CardColor.Blue, 4);
+    game.DrawPile.Add(drawn);
+
+    True(game.DrawCard("player-1", now.AddSeconds(-60), new Random(8)).Success);
+    var afterDraw = game.Players[0].Hand.Count;
+    True(game.HandleTimeout(now, new Random(9)).Success);
+    Equal(afterDraw, game.Players[0].Hand.Count);
+    True(game.DrawnCardId is null);
+    Equal("player-2", game.CurrentPlayerId);
+}
+
+static UnoGame ControlledGame()
+{
+    var game = NewGame(3);
+    game.DiscardPile = [new UnoCard("top", CardKind.Number, CardColor.Red, 5)];
+    game.ActiveColor = CardColor.Red;
+    game.CurrentPlayerIndex = 0;
+    game.PendingDrawCount = 0;
+    game.MustPlayAfterPenalty = false;
+    game.DrawnCardId = null;
+    foreach (var player in game.Players)
+    {
+        player.Hand.Clear();
+        player.Hand.Add(new UnoCard($"{player.PlayerId}-fallback", CardKind.Number, CardColor.Green, 9));
+    }
+
+    return game;
+}
+
+static void ActionCardCannotFinish()
+{
+    var cards = new[]
+    {
+        new UnoCard("skip", CardKind.Skip, CardColor.Red),
+        new UnoCard("reverse", CardKind.Reverse, CardColor.Red),
+        new UnoCard("draw-two", CardKind.DrawTwo, CardColor.Red),
+        new UnoCard("wild", CardKind.Wild),
+        new UnoCard("wild-four", CardKind.WildDrawFour)
+    };
+
+    foreach (var card in cards)
+    {
+        var game = ControlledGame();
+        var player = game.Players[0];
+        player.Hand = [card];
+        False(game.CanPlay(card, player));
+        var chosenColor = card.Kind is CardKind.Wild or CardKind.WildDrawFour
+            ? CardColor.Blue
+            : (CardColor?)null;
+        var result = game.PlayCard(player.PlayerId, card.Id, chosenColor, true);
+        False(result.Success);
+        Equal("last_card_must_be_number", result.ErrorCode);
+        Equal(MatchStatus.Playing, game.Status);
+    }
+}
+
+static void NumberCardCanFinish()
+{
+    var game = ControlledGame();
+    var player = game.Players[0];
+    var number = new UnoCard("last-number", CardKind.Number, CardColor.Red, 6);
+    player.Hand = [number];
+
+    True(game.PlayCard(player.PlayerId, number.Id, null, false).Success);
+    Equal(MatchStatus.Finished, game.Status);
+    Equal(player.PlayerId, game.WinnerId);
+}
+
+static void MissingUnoOpensChallenge()
+{
+    var game = ControlledGame();
+    var player = game.Players[0];
+    var playable = new UnoCard("playable", CardKind.Number, CardColor.Red, 6);
+    player.Hand = [playable, new UnoCard("remaining", CardKind.Number, CardColor.Green, 3)];
+
+    var result = game.PlayCard(player.PlayerId, playable.Id, null, false);
+
+    True(result.Success);
+    Equal(1, player.Hand.Count);
+    True(result.Events!.Contains("uno_challenge_opened"));
+    True(game.UnoChallengeTargetPlayerIds.Contains(player.PlayerId));
+}
+
+static void DeclaredUnoPreventsChallenge()
+{
+    var game = ControlledGame();
+    var player = game.Players[0];
+    var playable = new UnoCard("playable", CardKind.Number, CardColor.Red, 6);
+    player.Hand = [playable, new UnoCard("remaining", CardKind.Number, CardColor.Green, 3)];
+
+    var result = game.PlayCard(player.PlayerId, playable.Id, null, true);
+
+    True(result.Success);
+    True(result.Events!.Contains("uno_declared"));
+    False(game.UnoChallengeTargetPlayerIds.Contains(player.PlayerId));
+    Equal(1, player.Hand.Count);
+}
+
+static void NumberCardChallengeSucceeds()
+{
+    var game = ControlledGame();
+    var target = game.Players[0];
+    var currentPlayer = game.Players[1];
+    var challenger = game.Players[2];
+    var playable = new UnoCard("playable", CardKind.Number, CardColor.Red, 6);
+    target.Hand = [playable, new UnoCard("remaining-number", CardKind.Number, CardColor.Green, 3)];
+    True(game.PlayCard(target.PlayerId, playable.Id, null, false).Success);
+    Equal(currentPlayer.PlayerId, game.CurrentPlayerId);
+    var challengerCount = challenger.Hand.Count;
+
+    var result = game.ChallengeUno(challenger.PlayerId, target.PlayerId, new Random(11));
+
+    True(result.Success);
+    True(result.Events!.Contains("uno_challenge_succeeded"));
+    Equal(currentPlayer.PlayerId, game.CurrentPlayerId);
+    Equal(2, target.Hand.Count);
+    Equal(challengerCount, challenger.Hand.Count);
+    False(game.UnoChallengeTargetPlayerIds.Contains(target.PlayerId));
+}
+
+static void ActionCardChallengeFails()
+{
+    var game = ControlledGame();
+    var target = game.Players[0];
+    var challenger = game.Players[1];
+    var playable = new UnoCard("playable", CardKind.Number, CardColor.Red, 6);
+    target.Hand = [playable, new UnoCard("remaining-skip", CardKind.Skip, CardColor.Green)];
+    True(game.PlayCard(target.PlayerId, playable.Id, null, false).Success);
+    var challengerCount = challenger.Hand.Count;
+
+    var result = game.ChallengeUno(challenger.PlayerId, target.PlayerId, new Random(12));
+
+    True(result.Success);
+    True(result.Events!.Contains("uno_challenge_failed"));
+    Equal(1, target.Hand.Count);
+    Equal(challengerCount + 1, challenger.Hand.Count);
+    False(game.UnoChallengeTargetPlayerIds.Contains(target.PlayerId));
+}
+
+static void FirstChallengeClosesEveryWindow()
+{
+    var game = ControlledGame();
+    var first = game.Players[0];
+    var second = game.Players[1];
+    var challenger = game.Players[2];
+    first.Hand =
+    [
+        new UnoCard("first-play", CardKind.Number, CardColor.Red, 6),
+        new UnoCard("first-remain", CardKind.Number, CardColor.Green, 2)
+    ];
+    second.Hand =
+    [
+        new UnoCard("second-play", CardKind.Number, CardColor.Red, 7),
+        new UnoCard("second-remain", CardKind.Skip, CardColor.Blue)
+    ];
+
+    True(game.PlayCard(first.PlayerId, "first-play", null, false).Success);
+    True(game.PlayCard(second.PlayerId, "second-play", null, false).Success);
+    True(game.UnoChallengeTargetPlayerIds.Contains(first.PlayerId));
+    True(game.UnoChallengeTargetPlayerIds.Contains(second.PlayerId));
+
+    True(game.ChallengeUno(challenger.PlayerId, first.PlayerId, new Random(13)).Success);
+    Equal(0, game.UnoChallengeTargetPlayerIds.Count);
+    var secondChallenge = game.ChallengeUno(first.PlayerId, second.PlayerId, new Random(14));
+    False(secondChallenge.Success);
+    Equal("uno_challenge_unavailable", secondChallenge.ErrorCode);
+}
+
+static void ChallengeExpiresOnTargetTurn()
+{
+    var game = ControlledGame();
+    var first = game.Players[0];
+    var second = game.Players[1];
+    var third = game.Players[2];
+    first.Hand =
+    [
+        new UnoCard("first-play", CardKind.Number, CardColor.Red, 6),
+        new UnoCard("first-remain", CardKind.Number, CardColor.Green, 2)
+    ];
+    second.Hand =
+    [
+        new UnoCard("second-play", CardKind.Number, CardColor.Red, 7),
+        new UnoCard("second-remain", CardKind.Number, CardColor.Green, 3)
+    ];
+    third.Hand =
+    [
+        new UnoCard("third-play", CardKind.Number, CardColor.Red, 8),
+        new UnoCard("third-remain", CardKind.Number, CardColor.Green, 4)
+    ];
+
+    True(game.PlayCard(first.PlayerId, "first-play", null, false).Success);
+    True(game.UnoChallengeTargetPlayerIds.Contains(first.PlayerId));
+    True(game.PlayCard(second.PlayerId, "second-play", null, true).Success);
+    True(game.PlayCard(third.PlayerId, "third-play", null, true).Success);
+
+    Equal(first.PlayerId, game.CurrentPlayerId);
+    False(game.UnoChallengeTargetPlayerIds.Contains(first.PlayerId));
+    var result = game.ChallengeUno(second.PlayerId, first.PlayerId, new Random(14));
+    False(result.Success);
+    Equal("uno_challenge_unavailable", result.ErrorCode);
+}
+
+static void ReverseInTwoPlayerGame()
+{
+    var game = NewGame();
+    var player = game.Players[0];
+    var reverse = new UnoCard("reverse", CardKind.Reverse, game.ActiveColor);
+    player.Hand.Add(reverse);
+    var result = game.PlayCard(player.PlayerId, reverse.Id, null, true);
+    True(result.Success);
+    Equal(player.PlayerId, game.CurrentPlayerId);
+}
+
+static void EndRequestCooldownIsPerPlayer()
+{
+    var game = ControlledGame();
+    var now = DateTimeOffset.Parse("2026-01-01T00:02:00Z");
+
+    True(game.RequestEndMatch("player-1", now).Success);
+    Equal("player-1", game.EndVote?.InitiatorPlayerId);
+    True(game.EndVote!.ApprovedPlayerIds.Contains("player-1"));
+    var active = game.RequestEndMatch("player-2", now.AddSeconds(1));
+    False(active.Success);
+    Equal("end_vote_active", active.ErrorCode);
+
+    True(game.VoteToEndMatch("player-2", false, now.AddSeconds(2)).Success);
+    var coolingDown = game.RequestEndMatch("player-1", now.AddSeconds(10));
+    False(coolingDown.Success);
+    Equal("end_request_cooldown", coolingDown.ErrorCode);
+    True(game.RequestEndMatch("player-2", now.AddSeconds(10)).Success);
+}
+
+static void UnanimousEndVoteFinishesWithoutWinner()
+{
+    var game = ControlledGame();
+    var now = DateTimeOffset.Parse("2026-01-01T00:02:00Z");
+    var currentPlayerId = game.CurrentPlayerId;
+
+    True(game.RequestEndMatch("player-1", now).Success);
+    True(game.VoteToEndMatch("player-2", true, now.AddSeconds(1)).Success);
+    Equal(MatchStatus.Playing, game.Status);
+    var result = game.VoteToEndMatch("player-3", true, now.AddSeconds(2));
+
+    True(result.Success);
+    True(result.Events!.Contains("match_ended_by_vote"));
+    Equal(MatchStatus.Finished, game.Status);
+    True(game.WinnerId is null);
+    Equal("vote", game.EndReason);
+    True(game.EndVote is null);
+    Equal(currentPlayerId, game.CurrentPlayerId);
+}
+
+static void RejectingEndVoteKeepsMatchRunning()
+{
+    var game = ControlledGame();
+    var now = DateTimeOffset.Parse("2026-01-01T00:02:00Z");
+    True(game.RequestEndMatch("player-1", now).Success);
+
+    var result = game.VoteToEndMatch("player-3", false, now.AddSeconds(1));
+
+    True(result.Success);
+    True(result.Events!.Contains("end_vote_rejected"));
+    Equal(MatchStatus.Playing, game.Status);
+    True(game.EndVote is null);
+}
+
+static void EndVoteExpiresAfterTwentySeconds()
+{
+    var game = ControlledGame();
+    var now = DateTimeOffset.Parse("2026-01-01T00:02:00Z");
+    True(game.RequestEndMatch("player-1", now).Success);
+
+    False(game.ExpireEndVote(now.AddSeconds(19)).Success);
+    var result = game.ExpireEndVote(now.AddSeconds(20));
+
+    True(result.Success);
+    True(result.Events!.Contains("end_vote_expired"));
+    Equal(MatchStatus.Playing, game.Status);
+    True(game.EndVote is null);
+}
+
+static void AutomatedMatchFinishes()
+{
+    var game = NewGame(4, 21);
+    var random = new Random(99);
+    var actions = 0;
+
+    while (game.Status == MatchStatus.Playing && actions++ < 20_000)
+    {
+        var player = game.Players[game.CurrentPlayerIndex];
+        if (game.DrawnCardId is not null)
+        {
+            var drawn = player.Hand.First(card => card.Id == game.DrawnCardId);
+            if (!game.CanPlay(drawn, player))
+            {
+                True(game.PassDrawnCard(player.PlayerId).Success);
+                continue;
+            }
+
+            var drawnColor = drawn.Kind is CardKind.Wild or CardKind.WildDrawFour
+                ? CardColor.Blue
+                : (CardColor?)null;
+            True(game.PlayCard(player.PlayerId, drawn.Id, drawnColor, true, random: random).Success);
+            continue;
+        }
+
+        var playable = player.Hand.FirstOrDefault(card => game.CanPlay(card, player));
+        if (playable is null)
+        {
+            True(game.DrawCard(player.PlayerId, random: random).Success);
+        }
+        else
+        {
+            var chosen = playable.Kind is CardKind.Wild or CardKind.WildDrawFour
+                ? CardColor.Blue
+                : (CardColor?)null;
+            True(game.PlayCard(player.PlayerId, playable.Id, chosen, true, random: random).Success);
+        }
+    }
+
+    Equal(MatchStatus.Finished, game.Status);
+    True(game.WinnerId is not null);
+}
+
+static void True(bool value)
+{
+    if (!value) throw new InvalidOperationException("Expected true.");
+}
+
+static void False(bool value) => True(!value);
+
+static void Equal<T>(T expected, T actual)
+{
+    if (!EqualityComparer<T>.Default.Equals(expected, actual))
+    {
+        throw new InvalidOperationException($"Expected {expected}, got {actual}.");
+    }
+}

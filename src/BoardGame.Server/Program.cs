@@ -1,0 +1,145 @@
+using BoardGame.Server;
+using System.Security.Cryptography;
+using System.Text;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSingleton<FileStore>();
+builder.Services.AddSingleton<IdentityService>();
+builder.Services.AddSingleton<RoomService>();
+builder.Services.AddSingleton<SocketHub>();
+builder.Services.AddHostedService<GameTimerService>();
+
+var app = builder.Build();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.UseWebSockets(new WebSocketOptions
+{
+    KeepAliveInterval = TimeSpan.FromSeconds(20)
+});
+
+app.MapGet("/api/health", () => Results.Ok(new
+{
+    status = "ok",
+    serverTimeUtc = DateTimeOffset.UtcNow,
+    protocolVersion = 1
+}));
+
+app.MapGet("/api/monitor/{accessKey}", (
+    string accessKey,
+    HttpContext context,
+    IConfiguration configuration,
+    IdentityService identities,
+    RoomService rooms) =>
+{
+    if (!IsMonitorKey(accessKey, configuration))
+    {
+        return Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "no-store";
+    var roomViews = rooms.GetMonitorRooms();
+    var membership = roomViews
+        .SelectMany(room => room.Players.Select(player => new { player.PlayerId, room.Code }))
+        .GroupBy(item => item.PlayerId)
+        .ToDictionary(group => group.Key, group => group.First().Code);
+    var guests = identities.GetMonitorGuests().Select(guest => new
+        {
+            guest.PlayerId,
+            guest.Name,
+            guest.AvatarId,
+            guest.LastSeenUtc,
+            roomCode = membership.GetValueOrDefault(guest.PlayerId)
+        })
+        .ToList();
+
+    return Results.Ok(new
+    {
+        serverTimeUtc = DateTimeOffset.UtcNow,
+        roomCount = roomViews.Count,
+        guestCount = guests.Count(),
+        connectedPlayerCount = roomViews.Sum(room => room.Players.Count(player => player.Connected)),
+        rooms = roomViews,
+        guests
+    });
+});
+
+app.MapGet("/monitor/{accessKey}", (
+    string accessKey,
+    HttpContext context,
+    IConfiguration configuration,
+    IWebHostEnvironment environment) =>
+{
+    if (!IsMonitorKey(accessKey, configuration))
+    {
+        return Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.File(
+        Path.Combine(environment.WebRootPath, "monitor.html"),
+        "text/html; charset=utf-8");
+});
+
+app.MapPost("/api/guest", async (GuestRequest request, IdentityService identities, RoomService rooms, SocketHub hub) =>
+{
+    var guest = identities.GetOrCreate(request.Token, request.Name, request.AvatarId);
+    var roomCode = rooms.UpdatePlayerIdentity(guest.PlayerId, guest.Name, guest.AvatarId);
+    if (roomCode is not null)
+    {
+        await hub.BroadcastRoomAsync(roomCode);
+    }
+    return Results.Ok(new
+    {
+        guest.PlayerId,
+        guest.Token,
+        guest.Name,
+        guest.AvatarId,
+        protocolVersion = 1
+    });
+});
+
+app.Map("/ws", async context =>
+{
+    if (!context.WebSockets.IsWebSocketRequest)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+
+    var token = context.Request.Query["token"].ToString();
+    var identity = context.RequestServices.GetRequiredService<IdentityService>().FindByToken(token);
+    if (identity is null)
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return;
+    }
+
+    var socket = await context.WebSockets.AcceptWebSocketAsync();
+    await SocketProtocol.RunAsync(
+        socket,
+        identity,
+        context.RequestServices.GetRequiredService<SocketHub>(),
+        context.RequestServices.GetRequiredService<RoomService>(),
+        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("WebSocket"),
+        context.RequestAborted);
+});
+
+app.MapFallbackToFile("index.html");
+app.Run();
+
+static bool IsMonitorKey(string suppliedKey, IConfiguration configuration)
+{
+    var expectedKey = configuration["MONITOR_ACCESS_KEY"];
+    if (string.IsNullOrWhiteSpace(expectedKey) || suppliedKey.Length != expectedKey.Length)
+    {
+        return false;
+    }
+
+    return CryptographicOperations.FixedTimeEquals(
+        Encoding.UTF8.GetBytes(suppliedKey),
+        Encoding.UTF8.GetBytes(expectedKey));
+}
+
+public sealed record GuestRequest(string? Token, string? Name, string? AvatarId);
+
+public partial class Program;
