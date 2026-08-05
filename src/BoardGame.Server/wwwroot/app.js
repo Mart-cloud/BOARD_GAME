@@ -273,6 +273,7 @@ function handleServerMessage(message) {
     (message.events || []).forEach(eventName => {
       if (eventMessages[eventName]) toast(eventMessages[eventName]);
       playGameSound(eventName);
+      if (eventName === 'direction_reversed') animateDirectionChange();
     });
     if ((message.events || []).includes('end_vote_started') &&
         appState.room?.game?.endVote &&
@@ -444,6 +445,16 @@ function seatRelation(relative, count, direction = 'clockwise') {
   return '对家';
 }
 
+function updateDirectionIndicator(direction) {
+  const indicator = $('#directionLabel');
+  const movesRight = direction === 'clockwise';
+  indicator.textContent = movesRight ? '↺' : '↻';
+  indicator.dataset.flow = movesRight ? 'right' : 'left';
+  const label = `出牌方向：向${movesRight ? '右' : '左'}侧玩家推进`;
+  indicator.setAttribute('aria-label', label);
+  indicator.title = label;
+}
+
 function renderGame(room) {
   const game = room.game;
   if (!game) return;
@@ -455,8 +466,7 @@ function renderGame(room) {
   const isMyTurn = game.currentPlayerId === room.myPlayerId && game.status === 'playing';
   $('#gameTable').dataset.activeColor = game.activeColor;
   $('#gameRoomCode').textContent = `房间 ${room.code}`;
-  $('#directionLabel').textContent = game.direction === 'clockwise' ? '顺时针' : '逆时针';
-  $('#activeColorLabel').textContent = `当前：${colorName(game.activeColor)}`;
+  updateDirectionIndicator(game.direction);
   $('#drawCount').textContent = game.pendingDrawCount > 0 ? `+${game.pendingDrawCount}` : game.drawPileCount;
   $('#turnBadge').textContent = isMyTurn ? '你的回合' : `${game.currentPlayerName} 的回合`;
   $('#turnBadge').classList.toggle('is-mine', isMyTurn);
@@ -492,6 +502,7 @@ function renderGame(room) {
   renderHand(room, isMyTurn);
   updatePlayButton(isMyTurn);
   renderGameSettings(room);
+  updateTurnUrgency();
 
   if (turnChanged && game.status === 'playing') showTurnAnnouncement(room);
   if (topCardChanged) animatePlayedCard(room);
@@ -656,6 +667,22 @@ function showTurnAnnouncement(room) {
   banner.classList.add('is-visible');
   clearTimeout(appState.turnAnnouncementTimer);
   appState.turnAnnouncementTimer = window.setTimeout(() => banner.classList.remove('is-visible'), 1300);
+}
+
+function animateDirectionChange() {
+  const indicator = $('#directionLabel');
+  if (!indicator || !$('#gameEffects')) return;
+  $$('.direction-reverse-effect').forEach(effect => effect.remove());
+  indicator.classList.remove('is-reversing');
+  void indicator.offsetWidth;
+  indicator.classList.add('is-reversing');
+  window.setTimeout(() => indicator.classList.remove('is-reversing'), 760);
+
+  const effect = document.createElement('div');
+  effect.className = 'direction-reverse-effect';
+  effect.textContent = indicator.textContent;
+  $('#gameEffects').append(effect);
+  window.setTimeout(() => effect.remove(), 980);
 }
 
 function animatePlayedCard(room) {
@@ -1030,13 +1057,27 @@ $('#brandButton').addEventListener('click', () => {
   else toast(`你正在房间 ${appState.room.code} 中。`);
 });
 
-setInterval(() => {
+function updateTurnUrgency() {
   const game = appState.room?.game;
+  const table = $('#gameTable');
+  const timer = $('.timer');
   if (!game || game.status !== 'playing') {
-    $('#timerValue').textContent = '0';
-    return;
+    table.classList.remove('is-my-turn', 'is-turn-critical');
+    timer.classList.remove('is-critical');
+    return 0;
   }
   const remaining = Math.max(0, Math.ceil((new Date(game.turnDeadlineUtc).getTime() - Date.now()) / 1000));
+  const isMyTurn = game.currentPlayerId === appState.room.myPlayerId;
+  const isCritical = isMyTurn && remaining <= 3;
+  table.classList.toggle('is-my-turn', isMyTurn);
+  table.classList.toggle('is-turn-critical', isCritical);
+  timer.classList.toggle('is-critical', isCritical);
+  return remaining;
+}
+
+setInterval(() => {
+  const game = appState.room?.game;
+  const remaining = updateTurnUrgency();
   $('#timerValue').textContent = String(remaining);
   if ($('#gameSettingsDialog').open) renderGameSettings(appState.room);
 }, 250);
@@ -1070,7 +1111,8 @@ async function bootstrap() {
     await testAdapter.start({
       deliver: handleServerMessage,
       notify: toast,
-      describeEvent: eventName => eventMessages[eventName] || eventName
+      describeEvent: eventName => eventMessages[eventName] || eventName,
+      previewDirectionChange: animateDirectionChange
     });
     return;
   }

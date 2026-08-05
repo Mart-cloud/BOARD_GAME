@@ -37,6 +37,26 @@
 
 .test-console-panel.is-open { display: block; }
 
+@media (min-width: 800px) {
+  body.test-console-open .game-meta {
+    right: 400px;
+  }
+}
+
+body.test-force-motion .game-table.is-my-turn:not(.is-turn-critical)::before {
+  animation-duration: 1.7s !important;
+}
+body.test-force-motion .game-table.is-turn-critical::before,
+body.test-force-motion .timer.is-critical {
+  animation-duration: .6s !important;
+}
+body.test-force-motion .direction-indicator.is-reversing {
+  animation-duration: .7s !important;
+}
+body.test-force-motion .direction-reverse-effect {
+  animation-duration: .92s !important;
+}
+
 .test-console-header {
   position: sticky;
   top: 0;

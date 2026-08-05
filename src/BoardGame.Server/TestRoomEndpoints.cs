@@ -41,6 +41,8 @@ public static class TestRoomEndpoints
             LocalJson(context, () => service.SetTopCard(request)));
         app.MapPost("/test_room/api/turn", (HttpContext context, TestRoomService service, TestRoomPlayerRequest request) =>
             LocalJson(context, () => service.ForceTurn(request)));
+        app.MapPost("/test_room/api/turn/countdown", (HttpContext context, TestRoomService service, TestRoomCountdownRequest request) =>
+            LocalJson(context, () => service.SetTurnCountdown(request)));
     }
 
     private static async Task<IResult> LocalGamePage(
@@ -56,7 +58,12 @@ public static class TestRoomEndpoints
         var html = await File.ReadAllTextAsync(
             Path.Combine(environment.WebRootPath, "index.html"),
             context.RequestAborted);
+        var assetVersion = Math.Max(
+            File.GetLastWriteTimeUtc(Path.Combine(environment.WebRootPath, "styles.css")).Ticks,
+            File.GetLastWriteTimeUtc(Path.Combine(environment.WebRootPath, "app.js")).Ticks);
         html = html
+            .Replace("href=\"/styles.css\"", $"href=\"/styles.css?v={assetVersion}\"", StringComparison.Ordinal)
+            .Replace("src=\"/app.js\"", $"src=\"/app.js?v={assetVersion}\"", StringComparison.Ordinal)
             .Replace(
                 "</head>",
                 "  <meta name=\"robots\" content=\"noindex,nofollow,noarchive\">\n" +

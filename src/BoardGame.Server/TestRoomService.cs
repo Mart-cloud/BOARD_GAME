@@ -12,6 +12,7 @@ public sealed record TestRoomRemoveCardRequest(string PlayerId, string CardId);
 public sealed record TestRoomQueueRequest(TestCardSpec Card, int Count = 1);
 public sealed record TestRoomTopCardRequest(TestCardSpec Card, string? ActiveColor);
 public sealed record TestRoomVoteRequest(string PlayerId, bool Approve);
+public sealed record TestRoomCountdownRequest(int Seconds);
 
 public sealed record TestRoomEndVoteView(
     string InitiatorPlayerId,
@@ -292,6 +293,21 @@ public sealed class TestRoomService
             _game.Version++;
             _game.TurnDeadlineUtc = DateTimeOffset.UtcNow.AddHours(1);
             return Ok(["test_turn_forced"]);
+        }
+    }
+
+    public TestRoomResponse SetTurnCountdown(TestRoomCountdownRequest request)
+    {
+        lock (_gate)
+        {
+            if (_game.Status != MatchStatus.Playing)
+            {
+                return Fail("match_finished", "测试牌局已经结束，请重置牌局。");
+            }
+
+            _game.TurnDeadlineUtc = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(request.Seconds, 1, 3600));
+            _game.Version++;
+            return Ok(["test_countdown_changed"]);
         }
     }
 

@@ -7,6 +7,7 @@
     deliver: null,
     notify: null,
     describeEvent: null,
+    previewDirectionChange: null,
     followTurn: true,
     globalMessages: [],
     playerMessages: {}
@@ -313,6 +314,11 @@
         <div class="test-section-title"><strong>回合</strong><span>强制切换会清除待处理状态</span></div>
         <label><span>当前回合玩家</span><select id="testTurnPlayer"></select></label>
         <button id="testTurnButton" type="button">切换回合</button>
+        <div class="test-command-grid">
+          <button id="testNormalCountdown" type="button">预览普通呼吸</button>
+          <button id="testCriticalCountdown" class="test-danger" type="button">预览最后 3 秒</button>
+          <button id="testReversePreview" type="button">预览反转动画</button>
+        </div>
       </section>
       <section>
         <div class="test-section-title"><strong id="testCurrentMessagesTitle">当前玩家收到的消息</strong><button id="testClearCurrentMessages" class="test-inline-button" type="button">清空</button></div>
@@ -334,6 +340,7 @@
     const setPanelOpen = open => {
       panel.classList.toggle('is-open', open);
       toggle.classList.toggle('is-hidden', open);
+      document.body.classList.toggle('test-console-open', open);
     };
     toggle.addEventListener('click', () => setPanelOpen(true));
     document.querySelector('#testConsoleClose').addEventListener('click', () => setPanelOpen(false));
@@ -377,6 +384,15 @@
     document.querySelector('#testTurnButton').addEventListener('click', () => request('turn', {
       playerId: document.querySelector('#testTurnPlayer').value
     }));
+    const previewCountdown = seconds => {
+      controller.viewerPlayerId = controller.state.currentPlayerId;
+      controller.followTurn = true;
+      document.querySelector('#testFollowTurn').checked = true;
+      return request('turn/countdown', { seconds }, false);
+    };
+    document.querySelector('#testNormalCountdown').addEventListener('click', () => previewCountdown(30));
+    document.querySelector('#testCriticalCountdown').addEventListener('click', () => previewCountdown(3));
+    document.querySelector('#testReversePreview').addEventListener('click', () => controller.previewDirectionChange?.());
     document.querySelector('#testClearCurrentMessages').addEventListener('click', () => {
       controller.playerMessages[controller.viewerPlayerId] = [];
       renderMessageLogs();
@@ -422,6 +438,8 @@
       controller.deliver = callbacks.deliver;
       controller.notify = callbacks.notify;
       controller.describeEvent = callbacks.describeEvent;
+      controller.previewDirectionChange = callbacks.previewDirectionChange;
+      document.body.classList.add('test-force-motion');
       createController();
       await request('state', null, false);
     },
