@@ -595,6 +595,65 @@ public sealed class RoomService
         }
     }
 
+    public IReadOnlyList<TestConsoleRoomView> GetTestConsoleRooms()
+    {
+        lock (_gate)
+        {
+            return _rooms.Values
+                .Where(room => room.Game is not null)
+                .OrderByDescending(room => room.UpdatedUtc)
+                .Select(room =>
+                {
+                    var game = room.Game!;
+                    var currentPlayer = game.Players[game.CurrentPlayerIndex];
+                    return new TestConsoleRoomView(
+                        room.Code,
+                        room.Status.ToString().ToLowerInvariant(),
+                        game.Version,
+                        currentPlayer.PlayerId,
+                        currentPlayer.Name,
+                        game.PendingDrawCount,
+                        ToTestConsoleCard(game.TopCard),
+                        game.DrawPile.Count > 0 ? ToTestConsoleCard(game.DrawPile[^1]) : null,
+                        game.DrawPile.Select(ToTestConsoleCard).ToList());
+                })
+                .ToList();
+        }
+    }
+
+    public ServiceResult ForceNextDrawCard(string? requestedRoomCode, string? cardId)
+    {
+        lock (_gate)
+        {
+            var roomCode = requestedRoomCode?.Trim().ToUpperInvariant() ?? string.Empty;
+            if (!_rooms.TryGetValue(roomCode, out var room) || room.Game is null)
+            {
+                return ServiceResult.Fail("room_not_found", "没有找到该对局。");
+            }
+
+            if (room.Status != RoomStatus.Playing || room.Game.Status != MatchStatus.Playing)
+            {
+                return ServiceResult.Fail("match_not_playing", "该房间当前没有进行中的对局。");
+            }
+
+            var drawIndex = room.Game.DrawPile.FindIndex(card => card.Id == cardId);
+            if (drawIndex < 0)
+            {
+                return ServiceResult.Fail("card_not_available", "这张牌已经不在牌堆中，请刷新后重试。");
+            }
+
+            var lastIndex = room.Game.DrawPile.Count - 1;
+            (room.Game.DrawPile[drawIndex], room.Game.DrawPile[lastIndex]) =
+                (room.Game.DrawPile[lastIndex], room.Game.DrawPile[drawIndex]);
+            _store.SaveRoom(room);
+            _logger.LogWarning(
+                "Test console forced card {CardId} as the next draw in room {RoomCode}",
+                cardId,
+                room.Code);
+            return ServiceResult.Ok(room.Code);
+        }
+    }
+
     public RoomView? GetView(string roomCode, string viewerPlayerId)
     {
         lock (_gate)
@@ -707,6 +766,11 @@ public sealed class RoomService
             roomSeats.GetValueOrDefault(player.PlayerId))).ToList();
         var myHand = game.Players.Single(player => player.PlayerId == viewerPlayerId)
             .Hand.Select(ToCardView).ToList();
+        var viewer = game.Players.Single(player => player.PlayerId == viewerPlayerId);
+        var playableCardIds = viewer.Hand
+            .Where(card => game.CurrentPlayerId == viewerPlayerId && game.CanPlay(card, viewer))
+            .Select(card => card.Id)
+            .ToList();
         var endVote = game.EndVote is null
             ? null
             : new EndVoteView(
@@ -736,6 +800,7 @@ public sealed class RoomService
             game.PendingDrawCount,
             game.MustPlayAfterPenalty,
             game.DrawnCardId,
+            playableCardIds,
             game.UnoChallengeTargetPlayerIds,
             game.TurnDeadlineUtc,
             game.WinnerId,
@@ -841,6 +906,12 @@ public sealed class RoomService
         (code ?? string.Empty).Trim().ToUpperInvariant();
 
     private static CardView ToCardView(UnoCard card) => new(
+        card.Id,
+        ToCamelCase(card.Kind.ToString()),
+        card.Color?.ToString().ToLowerInvariant(),
+        card.Number);
+
+    private static TestConsoleCardView ToTestConsoleCard(UnoCard card) => new(
         card.Id,
         ToCamelCase(card.Kind.ToString()),
         card.Color?.ToString().ToLowerInvariant(),

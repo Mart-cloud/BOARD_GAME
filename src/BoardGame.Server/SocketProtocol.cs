@@ -154,27 +154,12 @@ public static class SocketProtocol
 
             if (!string.IsNullOrWhiteSpace(result.RoomCode))
             {
-                var privateEventNames = result.Events is null
-                    ? []
-                    : result.Events
-                        .Where(eventName => eventName is "drawn_card_playable" or "drawn_card_unplayable")
-                        .ToList();
-                var publicEvents = result.Events is null
-                    ? []
-                    : result.Events
-                        .Where(eventName => !privateEventNames.Contains(eventName, StringComparer.Ordinal))
-                        .ToList();
-                var privateEvents = privateEventNames.Count == 0
-                    ? null
-                    : new Dictionary<string, IReadOnlyList<string>>
-                    {
-                        [guest.PlayerId] = privateEventNames
-                    };
+                var eventDistribution = GameEventVisibility.Split(result.Events, guest.PlayerId);
                 await hub.BroadcastRoomAsync(
                     result.RoomCode,
-                    publicEvents,
+                    eventDistribution.PublicEvents,
                     cancellationToken,
-                    privateEvents);
+                    eventDistribution.PrivateEvents);
             }
         }
     }

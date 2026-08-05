@@ -5,5 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="../BoardGame.Domain/BoardGame.Domain.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="TestRoom\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
-

@@ -67,6 +67,23 @@ public sealed record MonitorRoomView(
     DateTimeOffset LastPlayerActivityUtc,
     IReadOnlyList<MonitorRoomPlayerView> Players);
 
+public sealed record TestConsoleCardView(
+    string Id,
+    string Kind,
+    string? Color,
+    int? Number);
+
+public sealed record TestConsoleRoomView(
+    string Code,
+    string Status,
+    long Version,
+    string CurrentPlayerId,
+    string CurrentPlayerName,
+    int PendingDrawCount,
+    TestConsoleCardView TopCard,
+    TestConsoleCardView? NextDrawCard,
+    IReadOnlyList<TestConsoleCardView> AvailableDrawCards);
+
 public sealed record RoomMaintenanceResult(
     IReadOnlyList<string> TimedOutRoomCodes,
     IReadOnlyList<string> ExpiredEndVoteRoomCodes,
@@ -128,6 +145,7 @@ public sealed record GameView(
     int PendingDrawCount,
     bool MustPlayAfterPenalty,
     string? DrawnCardId,
+    IReadOnlyList<string> PlayableCardIds,
     IReadOnlyList<string> UnoChallengeTargetPlayerIds,
     DateTimeOffset TurnDeadlineUtc,
     string? WinnerId,

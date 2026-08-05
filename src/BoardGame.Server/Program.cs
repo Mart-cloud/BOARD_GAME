@@ -7,6 +7,7 @@ builder.Services.AddSingleton<FileStore>();
 builder.Services.AddSingleton<IdentityService>();
 builder.Services.AddSingleton<RoomService>();
 builder.Services.AddSingleton<SocketHub>();
+builder.Services.AddSingleton<TestRoomService>();
 builder.Services.AddHostedService<GameTimerService>();
 
 var app = builder.Build();
@@ -80,6 +81,73 @@ app.MapGet("/monitor/{accessKey}", (
         "text/html; charset=utf-8");
 });
 
+app.MapGet("/api/console/{accessKey}", (
+    string accessKey,
+    HttpContext context,
+    IConfiguration configuration,
+    RoomService rooms) =>
+{
+    if (!IsMonitorKey(accessKey, configuration))
+    {
+        return Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(new
+    {
+        serverTimeUtc = DateTimeOffset.UtcNow,
+        rooms = rooms.GetTestConsoleRooms()
+    });
+});
+
+app.MapPost("/api/console/{accessKey}/next-draw", (
+    string accessKey,
+    ForceNextDrawRequest request,
+    HttpContext context,
+    IConfiguration configuration,
+    RoomService rooms) =>
+{
+    if (!IsMonitorKey(accessKey, configuration))
+    {
+        return Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "no-store";
+    var result = rooms.ForceNextDrawCard(request.RoomCode, request.CardId);
+    if (!result.Success)
+    {
+        return Results.BadRequest(new
+        {
+            code = result.ErrorCode,
+            message = result.Message
+        });
+    }
+
+    var room = rooms.GetTestConsoleRooms().First(candidate => candidate.Code == result.RoomCode);
+    return Results.Ok(new
+    {
+        roomCode = result.RoomCode,
+        nextDrawCard = room.NextDrawCard
+    });
+});
+
+app.MapGet("/console/{accessKey}", (
+    string accessKey,
+    HttpContext context,
+    IConfiguration configuration,
+    IWebHostEnvironment environment) =>
+{
+    if (!IsMonitorKey(accessKey, configuration))
+    {
+        return Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.File(
+        Path.Combine(environment.WebRootPath, "console.html"),
+        "text/html; charset=utf-8");
+});
+
 app.MapPost("/api/guest", async (GuestRequest request, IdentityService identities, RoomService rooms, SocketHub hub) =>
 {
     var guest = identities.GetOrCreate(request.Token, request.Name, request.AvatarId);
@@ -124,6 +192,8 @@ app.Map("/ws", async context =>
         context.RequestAborted);
 });
 
+app.MapTestRoomEndpoints();
+
 app.MapFallbackToFile("index.html");
 app.Run();
 
@@ -141,5 +211,6 @@ static bool IsMonitorKey(string suppliedKey, IConfiguration configuration)
 }
 
 public sealed record GuestRequest(string? Token, string? Name, string? AvatarId);
+public sealed record ForceNextDrawRequest(string? RoomCode, string? CardId);
 
 public partial class Program;

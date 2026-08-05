@@ -2,6 +2,7 @@
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
+const testAdapter = globalThis.boardGameTestAdapter || null;
 
 const AVATARS = [
   ['snake', '蛇'], ['crab', '螃蟹'], ['horse', '马'], ['donkey', '驴'],
@@ -245,6 +246,7 @@ function createRequestId() {
 }
 
 function send(type, payload = {}) {
+  if (testAdapter) return testAdapter.send(type, payload);
   if (!appState.socket || appState.socket.readyState !== WebSocket.OPEN) {
     toast('服务器尚未连接，请稍后重试。', true);
     return null;
@@ -855,19 +857,8 @@ function cardAccessibleName(card) {
   return `${card.color ? colorName(card.color) : ''}${kind}`;
 }
 
-function canPlay(card, game, hand) {
-  if (hand.length === 1 && card.kind !== 'number') return false;
-  if (game.pendingDrawCount > 0) {
-    if (game.topCard.kind === 'drawTwo') {
-      return card.kind === 'drawTwo' || card.kind === 'wildDrawFour';
-    }
-    return game.topCard.kind === 'wildDrawFour' && card.kind === 'wildDrawFour';
-  }
-  if (game.drawnCardId && card.id !== game.drawnCardId) return false;
-  if (card.kind === 'wild' || card.kind === 'wildDrawFour') return true;
-  return card.color === game.activeColor ||
-    (card.kind === 'number' && game.topCard.kind === 'number' && card.number === game.topCard.number) ||
-    (card.kind !== 'number' && card.kind === game.topCard.kind);
+function canPlay(card, game) {
+  return (game.playableCardIds || []).includes(card.id);
 }
 
 function updatePlayButton(isMyTurn) {
@@ -1051,7 +1042,8 @@ setInterval(() => {
 }, 250);
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && appState.socket?.readyState === WebSocket.OPEN) send('state.sync');
+  if (document.visibilityState !== 'visible') return;
+  if (testAdapter || appState.socket?.readyState === WebSocket.OPEN) send('state.sync');
 });
 
 window.addEventListener('resize', () => {
@@ -1066,6 +1058,22 @@ async function bootstrap() {
   buildAvatarPicker('identityAvatarPicker', 'identityAvatar', savedAvatar);
   buildAvatarPicker('profileAvatarPicker', 'profileAvatar', savedAvatar);
   setMaxPlayers(4);
+  if (testAdapter) {
+    appState.guest = {
+      playerId: 'test-controller',
+      token: 'local-test-room',
+      name: '测试控制台',
+      avatarId: 'cat'
+    };
+    updateProfile();
+    setConnection('online', '本地测试');
+    await testAdapter.start({
+      deliver: handleServerMessage,
+      notify: toast,
+      describeEvent: eventName => eventMessages[eventName] || eventName
+    });
+    return;
+  }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(() => {});
   const name = localStorage.getItem('boardGameName');
   if (!name) {

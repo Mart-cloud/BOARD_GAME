@@ -9,6 +9,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 RoomIdleMaintenanceClosesRoom();
 Console.WriteLine("PASS  idle room closed after ten minutes");
+TestRoomHarnessControlsCards();
+Console.WriteLine("PASS  local test room controls cards and turns");
+GameEventVisibilitySeparatesPrivateDrawHints();
+Console.WriteLine("PASS  game event visibility separates private draw hints");
 
 var baseUrl = args.FirstOrDefault() ?? "http://127.0.0.1:5080";
 var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
@@ -170,7 +174,7 @@ await host.ExpectAsync(
     "new match started after every player readied again");
 Console.WriteLine("PASS  host started a new match after every player readied again");
 
-Console.WriteLine("\n13/13 integration checks passed.");
+Console.WriteLine("\n15/15 integration checks passed.");
 return 0;
 
 static async Task<GuestIdentity> CreateGuestAsync(HttpClient http, string name, string avatarId)
@@ -262,6 +266,93 @@ static void RoomIdleMaintenanceClosesRoom()
     finally
     {
         Directory.Delete(contentRoot, recursive: true);
+    }
+}
+
+static void TestRoomHarnessControlsCards()
+{
+    var testRoom = new TestRoomService();
+    var reset = testRoom.Reset(10);
+    if (!reset.Success || reset.State.Players.Count != 10)
+    {
+        throw new InvalidOperationException("Test room did not reset to ten players.");
+    }
+
+    var drawingPlayer = reset.State.CurrentPlayerId;
+    var queued = testRoom.QueueDraw(new TestRoomQueueRequest(
+        new TestCardSpec("number", "blue", 9),
+        2));
+    if (!queued.Success || queued.State.QueuedDrawCards.Count != 2)
+    {
+        throw new InvalidOperationException("Test room did not queue the requested draw cards.");
+    }
+
+    var drawn = testRoom.Draw(new TestRoomPlayerRequest(drawingPlayer));
+    var playerAfterDraw = drawn.State.Players.Single(player => player.PlayerId == drawingPlayer);
+    var drawnCard = playerAfterDraw.Hand.SingleOrDefault(card => card.Id == drawn.State.DrawnCardId);
+    if (!drawn.Success || drawnCard is not { Kind: "number", Color: "blue", Number: 9 } ||
+        drawn.State.QueuedDrawCards.Count != 1)
+    {
+        throw new InvalidOperationException("The next forced draw card was not delivered in order.");
+    }
+
+    var target = reset.State.Players[7].PlayerId;
+    var added = testRoom.AddCards(new TestRoomCardRequest(
+        target,
+        new TestCardSpec("skip", "red", null),
+        1));
+    var addedCard = added.State.Players.Single(player => player.PlayerId == target).Hand
+        .SingleOrDefault(card => card.Kind == "skip" && card.Color == "red");
+    if (!added.Success || addedCard is null)
+    {
+        throw new InvalidOperationException("Test room did not add a card to the selected hand.");
+    }
+
+    var removed = testRoom.RemoveCard(new TestRoomRemoveCardRequest(target, addedCard.Id));
+    if (!removed.Success || removed.State.Players.Single(player => player.PlayerId == target).Hand
+        .Any(card => card.Id == addedCard.Id))
+    {
+        throw new InvalidOperationException("Test room did not remove the selected hand card.");
+    }
+
+    var topChanged = testRoom.SetTopCard(new TestRoomTopCardRequest(
+        new TestCardSpec("number", "green", 4),
+        "red"));
+    if (!topChanged.Success || topChanged.State.TopCard is not { Kind: "number", Color: "green", Number: 4 } ||
+        topChanged.State.ActiveColor != "green")
+    {
+        throw new InvalidOperationException("Test room did not set the requested top card and its natural color.");
+    }
+
+    var currentPlayer = topChanged.State.Players.Single(player => player.IsCurrent);
+    var expectedPlayableCardIds = currentPlayer.Hand
+        .Where(card => card.Color == "green" || card.Kind is "wild" or "wildDrawFour" ||
+                       (card.Kind == "number" && card.Number == 4))
+        .Select(card => card.Id)
+        .ToHashSet(StringComparer.Ordinal);
+    if (!topChanged.State.PlayableCardIds.ToHashSet(StringComparer.Ordinal).SetEquals(expectedPlayableCardIds))
+    {
+        throw new InvalidOperationException("Test room did not expose the game core's playable cards.");
+    }
+
+    var turnChanged = testRoom.ForceTurn(new TestRoomPlayerRequest(target));
+    if (!turnChanged.Success || turnChanged.State.CurrentPlayerId != target)
+    {
+        throw new InvalidOperationException("Test room did not switch control to the selected player.");
+    }
+}
+
+static void GameEventVisibilitySeparatesPrivateDrawHints()
+{
+    var distribution = GameEventVisibility.Split(
+        ["card_drawn", "drawn_card_playable", "drawn_card_unplayable"],
+        "player-i");
+    if (!distribution.PublicEvents.SequenceEqual(["card_drawn"]) ||
+        !distribution.PrivateEvents.TryGetValue("player-i", out var privateEvents) ||
+        !privateEvents.SequenceEqual(["drawn_card_playable", "drawn_card_unplayable"]) ||
+        distribution.PrivateEvents.ContainsKey("player-j"))
+    {
+        throw new InvalidOperationException("Private draw hints were not restricted to the acting player.");
     }
 }
 

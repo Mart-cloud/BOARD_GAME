@@ -1,6 +1,6 @@
 # 好友牌局
 
-面向朋友聚会的跨平台 UNO 联机应用。Windows 电脑运行权威服务端，Windows、Android 和 iOS 设备可以通过 Unity 原生客户端或响应式网页客户端加入游戏。
+面向朋友聚会的 Web UNO 联机应用。ASP.NET Core 服务端负责房间、规则校验、计时和状态持久化，Windows、Android 与 iOS 设备通过现代浏览器使用同一套响应式网页界面。服务端可以在 Windows 本机运行，也可以通过 Docker 部署到 Ubuntu 服务器供异地朋友访问。
 
 ## 已实现
 
@@ -21,48 +21,126 @@
 - 个性化状态快照，其他玩家无法看到你的手牌
 - 状态版本校验、重复连接替换和自动断线重连
 - 房间、活跃对局和已结束对局的 JSON 持久化
-- 可安装的 PWA 应用外壳
-- Unity 6 原生客户端（Windows、Android、iOS 共用代码）
-- 规则测试和双客户端真实 WebSocket 集成测试
+- ~~可安装的 PWA 应用外壳~~
+- ~~Unity 6 原生客户端（Windows、Android、iOS 共用代码）~~
+- ~~规则测试和双客户端真实 WebSocket 集成测试~~
+- 别人摸牌不能出，其他人右下角会显示
+
+## 待实现
+- 1 ~~别人摸牌不能出，其他人右下角会显示~~
+- 2 增加扔鸡蛋扔番茄和鲜花的表情
+- 3 配曲和音效
+- 4 增加嘲讽的表情
+- 5 开局时看不清名字
+- 6 一局游戏结束之后，玩家在房间内准备时，如果有玩家成员退出该房间，他无法再次回到该房间，这是一个bug，无论正常结束一个对局还是投票结束一个对局，只要对局结束，房间内还存在玩家，就应该先保留房间号，并且有空位时允许新玩家进入，但若一个房间内的所有玩家在20分钟内没有任何操作则无条件解散该房间。
+- 7 顺时针逆时针
+- 8 头像加卡皮巴拉
+- 9 喊uno特效
+- 10 记录一个出牌堆和一个摸牌堆还有所有成员的手牌堆，当摸牌堆不够的时候，将所有出牌堆里的牌打乱洗牌放到摸牌堆下（摸牌堆可能从0变成100多，也可能从4变到100多，比如某个人被迫摸12张牌但摸牌堆只有4张牌，此时应该洗牌）
+- 11 考虑存储问题，包括但不限于旅客记录信息等的存储问题和控制测试台产生的玩家和全局历史记录的存储问题，现有的项目没有数据库，所有存储问题后续大概率要转型到数据库中，但测试控制台不应该存储到数据库中，可以一次测试后产生测试日志？待讨论。 
 
 ## 快速启动
 
-在 PowerShell 中运行：
+开发环境需要安装 .NET 8 SDK。在 PowerShell 中运行：
 
 ```powershell
 .\scripts\run-server.ps1
 ```
 
-本机浏览器访问：
+服务器默认监听 `0.0.0.0:5080`，本机浏览器访问：
 
 ```text
 http://127.0.0.1:5080
 ```
 
-首次进入时设置昵称。一名玩家创建房间并分享六位房间码，其他玩家输入房间码加入。所有玩家准备后由房主开始。
+首次进入时选择昵称和头像。一名玩家创建 2-10 人房间并分享六位房间码，其他玩家输入房间码加入；玩家可以在准备前换座，所有玩家准备后由房主开始。
 
-## 手机和其他电脑加入
+## Web 访问
+
+局域网使用时：
 
 1. 让所有设备连接同一个局域网。
 2. 在服务器电脑上以管理员身份运行 `.\scripts\allow-firewall.ps1`。
-3. 运行 `ipconfig`，找到服务器电脑的 IPv4 地址，例如 `192.168.1.20`。
-4. 其他设备访问 `http://192.168.1.20:5080`。
+3. 运行 `ipconfig`，查找服务器电脑的 IPv4 地址，例如 `192.168.1.20`。
+4. 其他设备在浏览器访问 `http://192.168.1.20:5080`。
 
-Windows 和 Android 浏览器可以将页面安装或添加到主屏幕。iOS Safari 可以使用“分享 -> 添加到主屏幕”。局域网 HTTP 环境下，部分浏览器只会创建网页快捷方式；完整 PWA 安装和可靠的 iOS 后台恢复需要 HTTPS。朋友异地联机时建议使用 Tailscale，并通过 HTTPS 入口访问。
+部署到云服务器后，玩家访问 `http://<服务器公网 IP>:5080`。需要在云厂商安全组和操作系统防火墙中放行 TCP 5080。正式长期使用时应在服务端前增加 HTTPS 反向代理，避免直接暴露明文 HTTP。
+
+目前以 Web 端为唯一主要维护客户端。仓库中的 `client-unity`、Unity 构建脚本和相关文档属于早期原生客户端工作，暂不作为当前版本的开发和验收重点。
+
+## 本地测试控制台
+
+服务端启动后，在服务器本机访问：
+
+```text
+http://127.0.0.1:5080/test_room
+```
+
+测试页动态复用正式 Web 端的 `index.html`、`styles.css` 和 `app.js`。正式牌桌的布局、响应式样式、卡牌动画或交互发生变化后，只需刷新测试页即可同步查看；测试控制面板作为可收起的悬浮层单独加载，不会出现在正常游戏页面中。
+
+测试控制台可用于：
+
+- 创建独立的 2-10 人内存牌局并重新发牌。
+- 切换查看与控制的玩家，查看该玩家真实手牌；也可以自动跟随当前回合玩家。
+- 代替任意玩家执行出牌、摸牌、过牌、UNO 声明、质疑和提前结束投票。
+- 指定一张或多张后续摸牌，验证指定牌序和连续罚牌流程。
+- 给目标玩家添加或移除手牌。
+- 修改弃牌堆顶牌及万能牌当前颜色。
+- 强制切换当前回合，用于快速构造特定座次与回合场景。
+- 记录“当前玩家收到的消息”和“全局玩家收到的消息”。玩家记录按身份分别保存，并区分全局消息与仅该玩家可见的私有消息；两类记录各保留最近 100 条，可分别清空，重新发牌时自动清空。
+- 验证消息隐私，例如 `drawn_card_playable` 和 `drawn_card_unplayable` 只发送给实际摸牌的玩家。
+
+测试牌局直接调用正式 `UnoGame` 规则内核，合法出牌列表也由服务端内核计算。测试牌局与正常房间、游客记录和已结束对局完全分离，仅存在于当前服务器进程内，不写入 JSON 文件或数据库。
+
+`/test_room` 同时校验环回来源地址和本机 Host，只允许通过 `127.0.0.1`、`localhost` 或 IPv6 环回地址访问；公网请求返回 404。正常游戏页面中没有测试控制台入口。
 
 ## 测试
 
-规则和构建测试：
+构建并运行规则测试：
 
 ```powershell
 .\scripts\test.ps1
 ```
 
-服务端运行时执行真实双客户端联机测试：
+当前规则测试共 30 项。服务端运行时执行 HTTP/WebSocket 集成测试：
 
 ```powershell
 .\scripts\test-integration.ps1
 ```
+
+当前集成测试共 15 项，覆盖房间、座位、准备、对局开始、摸牌隐私、结束投票、再开一局以及测试控制台的核心注入能力。
+
+## Ubuntu Docker 部署
+
+项目根目录提供 `Dockerfile` 和 `compose.yaml`。服务器安装 Docker Community Edition 和 Docker Compose 后，在项目目录运行：
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs -f server
+```
+
+健康检查地址：
+
+```text
+http://127.0.0.1:5080/api/health
+```
+
+Compose 将主机的 5080 端口映射到容器，并使用 `board-game-data` 命名卷保存 `/app/data`。重新构建或替换容器不会自动删除该数据卷。
+
+如需启用管理监控页面，在项目目录的 `.env` 中设置高强度随机访问密钥：
+
+```dotenv
+MONITOR_ACCESS_KEY=请替换为足够长的随机字符串
+```
+
+然后重新运行 `docker compose up -d`，通过以下地址查看房间和游客信息：
+
+```text
+http://<服务器地址>:5080/monitor/<MONITOR_ACCESS_KEY>
+```
+
+监控页面会显示房间号、状态、座位、在线状态、游客昵称和最后活动时间。该地址具备管理信息访问能力，不应公开分享，也不应把真实密钥提交到 Git。
 
 ## 发布 Windows 服务端
 
@@ -76,48 +154,31 @@ Windows 和 Android 浏览器可以将页面安装或添加到主屏幕。iOS Sa
 .\BoardGame.Server.exe
 ```
 
-## Unity 原生客户端
+## 数据与持久化
 
-Unity 项目位于 `client-unity`。首次使用前需要在 Unity Hub 登录并激活免费的 Unity Personal 许可证，然后运行：
-
-```powershell
-.\scripts\open-unity.ps1
-```
-
-客户端启动后填写服务端地址和昵称。Unity 本机客户端使用 `http://localhost:5080`，避免系统代理错误接管环回请求；手机真机使用服务器电脑的局域网地址，例如 `http://192.168.1.20:5080`。
-
-命令行构建：
-
-```powershell
-.\scripts\build-unity.ps1 -Target Windows
-.\scripts\build-unity.ps1 -Target Android
-.\scripts\build-unity.ps1 -Target iOS
-```
-
-Windows 输出到 `deploy/output/unity-windows`，Android APK 输出到 `deploy/output/android`，iOS 输出到 `deploy/output/ios-xcode`。Windows 可以生成 iOS Xcode 工程，但最终编译、签名和真机安装必须在 macOS/Xcode 中完成。
-
-Unity Hub、编辑器、模块、安装包、包缓存、日志和临时文件均位于 `H:\Board_game_download`。详细说明见 `docs/UNITY_CLIENT.md`。
-
-## 数据目录
-
-运行数据位于 `src/BoardGame.Server/data`：
+当前项目没有使用 SQL 数据库。直接从源码运行时，持久化数据位于 `src/BoardGame.Server/data`：
 
 - `guests.json`：游客身份
 - `rooms/*.json`：等待中和进行中的房间
 - `matches/*.json`：已结束对局
 
-备份时复制整个 `data` 目录。不要公开分享 `guests.json`，其中包含游客访问令牌。
+Docker 部署时对应容器内的 `/app/data`，由 `board-game-data` 数据卷保存。备份时应备份整个数据目录或 Docker 数据卷。不要公开分享 `guests.json`，其中包含游客访问令牌。
+
+测试控制台的数据和消息历史仅保存在内存及当前浏览器页面中，不会写入上述目录，服务器重启、测试牌局重置或页面重新加载后不会作为正式业务数据恢复。
 
 ## 项目结构
 
 ```text
 src/BoardGame.Domain/       UNO 规则引擎
-src/BoardGame.Server/       ASP.NET Core 服务端和 PWA 客户端
-client-unity/               Unity 6 原生客户端
+src/BoardGame.Server/       ASP.NET Core 服务端和正式 Web 客户端
+src/BoardGame.Server/TestRoom/ 本地测试控制台适配器与样式
+client-unity/               暂停维护的 Unity 客户端代码
 tests/BoardGame.Tests/      无网络规则测试
 tests/BoardGame.IntegrationTests/ 真实 HTTP/WebSocket 测试
 docs/                       规则、协议和验收记录
 scripts/                    运行、测试、发布和防火墙脚本
+Dockerfile                  Ubuntu/Linux 容器镜像构建
+compose.yaml                服务端容器、端口和数据卷配置
 ```
 
-PWA 继续作为无需安装的轻量入口；Unity 客户端复用同一套 HTTP/WebSocket 协议和服务端规则，可生成 Windows 应用、Android APK 和 iOS Xcode 工程。
+正式 Web 客户端通过 HTTP 创建游客身份，通过 WebSocket 接收按玩家裁剪的房间快照和游戏事件。服务端是规则与状态的唯一权威来源，浏览器只负责输入和展示。
