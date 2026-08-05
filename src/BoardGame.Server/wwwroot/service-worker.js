@@ -1,4 +1,4 @@
-const CACHE = 'board-game-shell-v13';
+const CACHE = 'board-game-shell-v14';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/assets/app-icon.svg'];
 
 self.addEventListener('install', event => {

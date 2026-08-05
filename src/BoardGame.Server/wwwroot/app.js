@@ -91,6 +91,34 @@ function toast(message, isError = false) {
   window.setTimeout(() => element.remove(), 3600);
 }
 
+function fallbackCopyText(value) {
+  const input = document.createElement('textarea');
+  input.value = value;
+  input.setAttribute('readonly', '');
+  input.style.position = 'fixed';
+  input.style.opacity = '0';
+  document.body.append(input);
+  input.select();
+  const copied = document.execCommand('copy');
+  input.remove();
+  return copied;
+}
+
+async function copyRoomCode(code) {
+  if (!code) return;
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(code);
+      copied = true;
+    }
+  } catch {
+    // HTTP deployments may not expose the Clipboard API; use the legacy copy path below.
+  }
+  if (!copied) copied = fallbackCopyText(code);
+  toast(copied ? '房间码已复制。' : `房间码：${code}`, !copied);
+}
+
 function setGameVolume(value) {
   appState.volume = Math.max(0, Math.min(1, Number(value)));
   localStorage.setItem('boardGameVolume', String(appState.volume));
@@ -332,7 +360,7 @@ function renderRoomState() {
 }
 
 function renderWaitingRoom(room) {
-  $('#copyRoomCode').textContent = room.code;
+  $('#waitingRoomCode').textContent = room.code;
   $('#seatCount').textContent = `${room.players.length} / ${room.maxPlayers}`;
   const seatList = $('#seatList');
   seatList.replaceChildren();
@@ -1014,14 +1042,8 @@ $('#joinForm').addEventListener('submit', event => {
 $('#roomCode').addEventListener('input', event => { event.target.value = event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase(); });
 $('#startButton').addEventListener('click', () => send('room.start'));
 $('#leaveRoomButton').addEventListener('click', () => send('room.leave'));
-$('#copyRoomCode').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(appState.room.code);
-    toast('房间码已复制。');
-  } catch {
-    toast(`房间码：${appState.room.code}`);
-  }
-});
+$('#copyRoomCode').addEventListener('click', () => copyRoomCode(appState.room?.code));
+$('#copyGameRoomCode').addEventListener('click', () => copyRoomCode(appState.room?.code));
 
 $('#drawPile').addEventListener('click', () => {
   const game = appState.room?.game;
@@ -1054,7 +1076,7 @@ $('#resultDialog').addEventListener('cancel', event => event.preventDefault());
 
 $('#brandButton').addEventListener('click', () => {
   if (!appState.room) showView('home');
-  else toast(`你正在房间 ${appState.room.code} 中。`);
+  else toast('你已经在当前房间中。');
 });
 
 function updateTurnUrgency() {

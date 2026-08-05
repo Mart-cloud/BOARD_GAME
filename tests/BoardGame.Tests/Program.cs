@@ -11,6 +11,8 @@ var tests = new (string Name, Action Run)[]
     ("an unplayable drawn card waits for pass", UnplayableDrawWaitsForPass),
     ("wild card requires a selected color", WildRequiresColor),
     ("wild draw four is always playable on a normal turn", WildDrawFourIsAlwaysPlayable),
+    ("opening color allows wilds and matching action cards", OpeningColorAllowsWildsAndMatchingActions),
+    ("passing a drawn card restores every normal option for the next player", PassRestoresNextPlayerOptions),
     ("draw two stacks across colors", DrawTwoStacksAcrossColors),
     ("wild draw four stacks on draw two", WildDrawFourStacksOnDrawTwo),
     ("wild draw four blocks draw two but accepts another four", WildDrawFourStackRules),
@@ -168,6 +170,59 @@ static void WildDrawFourIsAlwaysPlayable()
     var wildFour = new UnoCard("wild-four", CardKind.WildDrawFour);
     player.Hand.Add(wildFour);
     True(game.CanPlay(wildFour, player));
+}
+
+static void OpeningColorAllowsWildsAndMatchingActions()
+{
+    var game = NewGame(3, 31);
+    var player = game.Players[0];
+    var color = game.ActiveColor;
+    var otherColor = color == CardColor.Blue ? CardColor.Red : CardColor.Blue;
+    var wild = new UnoCard("opening-wild", CardKind.Wild);
+    var wildFour = new UnoCard("opening-wild-four", CardKind.WildDrawFour);
+    var drawTwo = new UnoCard("opening-draw-two", CardKind.DrawTwo, color);
+    var skip = new UnoCard("opening-skip", CardKind.Skip, color);
+    var reverse = new UnoCard("opening-reverse", CardKind.Reverse, color);
+    var offColor = new UnoCard("opening-off-color", CardKind.Number, otherColor, 8);
+    player.Hand = [wild, wildFour, drawTwo, skip, reverse, offColor];
+
+    True(game.CanPlay(wild, player));
+    True(game.CanPlay(wildFour, player));
+    True(game.CanPlay(drawTwo, player));
+    True(game.CanPlay(skip, player));
+    True(game.CanPlay(reverse, player));
+    False(game.CanPlay(offColor, player));
+}
+
+static void PassRestoresNextPlayerOptions()
+{
+    var game = ControlledGame();
+    game.DiscardPile = [new UnoCard("blue-opening", CardKind.Number, CardColor.Blue, 5)];
+    game.ActiveColor = CardColor.Blue;
+    var first = game.Players[0];
+    var second = game.Players[1];
+    first.Hand =
+    [
+        new UnoCard("first-wild", CardKind.Wild),
+        new UnoCard("first-wild-four", CardKind.WildDrawFour),
+        new UnoCard("first-filler", CardKind.Number, CardColor.Red, 1)
+    ];
+    var nextOptions = new[]
+    {
+        new UnoCard("next-wild", CardKind.Wild),
+        new UnoCard("next-wild-four", CardKind.WildDrawFour),
+        new UnoCard("next-draw-two", CardKind.DrawTwo, CardColor.Blue),
+        new UnoCard("next-skip", CardKind.Skip, CardColor.Blue),
+        new UnoCard("next-reverse", CardKind.Reverse, CardColor.Blue)
+    };
+    second.Hand = [.. nextOptions, new UnoCard("next-filler", CardKind.Number, CardColor.Red, 2)];
+    game.DrawPile.Add(new UnoCard("unplayable-draw", CardKind.Number, CardColor.Red, 8));
+
+    True(game.DrawCard(first.PlayerId, random: new Random(32)).Success);
+    True(game.PassDrawnCard(first.PlayerId).Success);
+    Equal(second.PlayerId, game.CurrentPlayerId);
+    True(game.DrawnCardId is null);
+    True(nextOptions.All(card => game.CanPlay(card, second)));
 }
 
 static void DrawTwoStacksAcrossColors()

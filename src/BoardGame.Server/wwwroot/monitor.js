@@ -40,6 +40,41 @@ function setStatus(mode, text) {
   status.querySelector('span').textContent = text;
 }
 
+function fallbackCopyText(value) {
+  const input = document.createElement('textarea');
+  input.value = value;
+  input.setAttribute('readonly', '');
+  input.style.position = 'fixed';
+  input.style.opacity = '0';
+  document.body.append(input);
+  input.select();
+  const copied = document.execCommand('copy');
+  input.remove();
+  return copied;
+}
+
+async function copyRoomCode(code, button) {
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(code);
+      copied = true;
+    }
+  } catch {
+    // The monitor can be served over HTTP, where Clipboard API access is restricted.
+  }
+  if (!copied) copied = fallbackCopyText(code);
+  const originalLabel = button.getAttribute('aria-label');
+  button.classList.toggle('is-copied', copied);
+  button.setAttribute('aria-label', copied ? '房间号已复制' : '复制失败');
+  button.textContent = copied ? '✓' : '⧉';
+  window.setTimeout(() => {
+    button.classList.remove('is-copied');
+    button.setAttribute('aria-label', originalLabel);
+    button.textContent = '⧉';
+  }, 1200);
+}
+
 function renderOverview(data) {
   const counts = { waiting: 0, playing: 0, finished: 0 };
   data.rooms.forEach(room => { counts[room.status] = (counts[room.status] || 0) + 1; });
@@ -80,6 +115,8 @@ function renderRooms(data) {
     const fragment = $('#roomTemplate').content.cloneNode(true);
     const item = fragment.querySelector('.room-item');
     item.querySelector('.room-code').textContent = room.code;
+    const copyButton = item.querySelector('.copy-room-code');
+    copyButton.addEventListener('click', () => copyRoomCode(room.code, copyButton));
     const status = item.querySelector('.room-status');
     status.textContent = statusLabels[room.status] || room.status;
     status.classList.add(`is-${room.status}`);
@@ -122,7 +159,23 @@ function renderGuests(data) {
     playerId.textContent = guest.playerId;
     const room = document.createElement('td');
     room.className = guest.roomCode ? 'mono' : 'muted';
-    room.textContent = guest.roomCode || '未加入房间';
+    if (guest.roomCode) {
+      const code = document.createElement('span');
+      code.textContent = guest.roomCode;
+      const copyButton = document.createElement('button');
+      copyButton.className = 'copy-room-code is-compact';
+      copyButton.type = 'button';
+      copyButton.title = '复制房间号';
+      copyButton.setAttribute('aria-label', '复制房间号');
+      copyButton.textContent = '⧉';
+      copyButton.addEventListener('click', () => copyRoomCode(guest.roomCode, copyButton));
+      const value = document.createElement('div');
+      value.className = 'guest-room-code';
+      value.append(code, copyButton);
+      room.append(value);
+    } else {
+      room.textContent = '未加入房间';
+    }
     const seen = document.createElement('td');
     seen.textContent = `${relativeTime(guest.lastSeenUtc)} · ${formatTime(guest.lastSeenUtc)}`;
     const state = document.createElement('td');

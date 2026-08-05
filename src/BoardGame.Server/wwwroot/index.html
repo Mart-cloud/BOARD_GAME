@@ -86,7 +86,10 @@
           </div>
           <div class="room-code-block">
             <span>房间码</span>
-            <button id="copyRoomCode" type="button" title="复制房间码">------</button>
+            <div class="room-code-value">
+              <strong id="waitingRoomCode">------</strong>
+              <button id="copyRoomCode" class="copy-code-button" type="button" title="复制房间码" aria-label="复制房间码"><span aria-hidden="true">⧉</span></button>
+            </div>
           </div>
         </div>
 
@@ -141,7 +144,10 @@
             <div class="game-state-indicators" aria-label="出牌方向">
               <span id="directionLabel" class="direction-indicator" role="img" aria-label="出牌方向：向右侧玩家推进" title="出牌方向：向右侧玩家推进">↺</span>
             </div>
-            <span id="gameRoomCode">房间 ------</span>
+            <div class="game-room-code">
+              <span id="gameRoomCode">房间 ------</span>
+              <button id="copyGameRoomCode" class="copy-code-button" type="button" title="复制房间码" aria-label="复制房间码"><span aria-hidden="true">⧉</span></button>
+            </div>
           </div>
 
           <div class="player-zone">

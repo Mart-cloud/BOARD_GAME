@@ -117,12 +117,26 @@ try {
       await page.locator('#createRoomButton').click();
       await page.locator('#roomView').waitFor({ state: 'visible' });
     } else {
-      const roomCode = (await pages[0].locator('#copyRoomCode').textContent()).trim();
+      const roomCode = (await pages[0].locator('#waitingRoomCode').textContent()).trim();
       await page.locator('#roomCode').fill(roomCode);
       await page.locator('#joinForm button[type="submit"]').click();
       await page.locator('#roomView').waitFor({ state: 'visible' });
     }
   }
+
+  const waitingCopy = await pages[0].evaluate(() => {
+    const code = document.querySelector('#waitingRoomCode').getBoundingClientRect();
+    const button = document.querySelector('#copyRoomCode').getBoundingClientRect();
+    return {
+      sameRow: Math.abs((code.top + code.bottom) / 2 - (button.top + button.bottom) / 2) < 2,
+      gap: button.left - code.right
+    };
+  });
+  if (!waitingCopy.sameRow || waitingCopy.gap < 4 || waitingCopy.gap > 16) {
+    throw new Error(`Waiting-room copy button is misplaced: ${JSON.stringify(waitingCopy)}`);
+  }
+  await pages[0].locator('#copyRoomCode').click();
+  await pages[0].waitForFunction(() => [...document.querySelectorAll('.toast')].some(element => element.textContent.includes('已复制')));
 
   await pages[0].waitForFunction(() => document.querySelectorAll('#seatList .seat:not(.is-empty)').length === 10);
   const waitingByCount = {};
@@ -145,6 +159,19 @@ try {
   await pages[0].waitForFunction(() => !document.querySelector('#startButton').disabled);
   await pages[0].locator('#startButton').click();
   await Promise.all(pages.map(page => page.locator('#gameView').waitFor({ state: 'visible' })));
+  const gameCopy = await pages[0].evaluate(() => {
+    const code = document.querySelector('#gameRoomCode').getBoundingClientRect();
+    const button = document.querySelector('#copyGameRoomCode').getBoundingClientRect();
+    return {
+      sameRow: Math.abs((code.top + code.bottom) / 2 - (button.top + button.bottom) / 2) < 2,
+      gap: button.left - code.right
+    };
+  });
+  if (!gameCopy.sameRow || gameCopy.gap < 3 || gameCopy.gap > 12) {
+    throw new Error(`In-game copy button is misplaced: ${JSON.stringify(gameCopy)}`);
+  }
+  await pages[0].locator('#copyGameRoomCode').click();
+  await pages[0].waitForFunction(() => [...document.querySelectorAll('.toast')].some(element => element.textContent.includes('已复制')));
   const gameByCount = {};
   for (let count = 3; count <= 9; count += 1) {
     gameByCount[`${count}-desktop`] = await verifyMockRing(pages[0], 'game', count, { width: 1280, height: 800 });
@@ -201,7 +228,7 @@ try {
     throw new Error(`Ring overlap detected: ${JSON.stringify({ waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps })}`);
   }
 
-  console.log(JSON.stringify({ waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps, screenshots: output }, null, 2));
+  console.log(JSON.stringify({ waitingCopy, gameCopy, waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps, screenshots: output }, null, 2));
   await Promise.all(contexts.map(context => context.close()));
 } finally {
   if (browser) await browser.close();
