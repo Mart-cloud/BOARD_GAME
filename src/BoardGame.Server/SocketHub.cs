@@ -58,18 +58,28 @@ public sealed class SocketHub
     public async Task BroadcastRoomAsync(
         string roomCode,
         IReadOnlyList<string>? events = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? privateEvents = null)
     {
         foreach (var playerId in _rooms.GetPlayerIds(roomCode))
         {
             var view = _rooms.GetView(roomCode, playerId);
             if (view is not null)
             {
+                var viewerEvents = events ?? [];
+                if (privateEvents?.TryGetValue(playerId, out var personalEvents) == true)
+                {
+                    viewerEvents = viewerEvents
+                        .Concat(personalEvents)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToList();
+                }
+
                 await SendAsync(playerId, new
                 {
                     type = "room.snapshot",
                     payload = view,
-                    events = events ?? []
+                    events = viewerEvents
                 }, cancellationToken);
             }
         }
@@ -93,4 +103,3 @@ public sealed class SocketHub
         }
     }
 }
-

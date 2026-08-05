@@ -92,6 +92,19 @@ var advanced = await currentClient.ExpectAsync(
             drawnGame.GetProperty("drawnCardId").ValueKind == JsonValueKind.String,
     "game version advanced after draw");
 var newVersion = advanced.GetProperty("payload").GetProperty("game").GetProperty("version").GetInt64();
+var otherClient = ReferenceEquals(currentClient, host) ? guest : host;
+var otherDrawSnapshot = await otherClient.ExpectAsync(
+    root => TypeOf(root) == "room.snapshot" &&
+            root.GetProperty("payload").GetProperty("game").GetProperty("version").GetInt64() == newVersion,
+    "other player snapshot after draw");
+var currentEvents = EventNames(advanced);
+var otherEvents = EventNames(otherDrawSnapshot);
+if ((!currentEvents.Contains("drawn_card_playable") && !currentEvents.Contains("drawn_card_unplayable")) ||
+    otherEvents.Contains("drawn_card_playable") || otherEvents.Contains("drawn_card_unplayable"))
+{
+    throw new InvalidOperationException("Drawn-card playability leaked to another player.");
+}
+Console.WriteLine("PASS  drawn-card playability stayed private to the drawing player");
 Console.WriteLine($"PASS  normal draw kept the turn and exposed only the drawn card ({startingVersion} -> {newVersion})");
 
 await currentClient.SendAsync("game.pass", new { expectedVersion = newVersion });
@@ -174,6 +187,14 @@ static async Task<GuestIdentity> CreateGuestAsync(HttpClient http, string name, 
 }
 
 static string? TypeOf(JsonElement root) => root.TryGetProperty("type", out var value) ? value.GetString() : null;
+
+static HashSet<string> EventNames(JsonElement root) =>
+    root.TryGetProperty("events", out var events) && events.ValueKind == JsonValueKind.Array
+        ? events.EnumerateArray()
+            .Where(eventName => eventName.ValueKind == JsonValueKind.String)
+            .Select(eventName => eventName.GetString()!)
+            .ToHashSet(StringComparer.Ordinal)
+        : [];
 
 static int PlayerCount(JsonElement root) =>
     root.GetProperty("payload").GetProperty("players").GetArrayLength();
