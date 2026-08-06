@@ -670,16 +670,27 @@ input {
   55% { transform: scale(1.18) rotate(18deg); box-shadow: 0 0 0 8px rgb(242 200 75 / 22%), 0 0 26px rgb(242 200 75 / 52%); }
   100% { transform: scale(1) rotate(0); }
 }
-.player-zone { grid-row: 3; width: 100%; min-width: 0; align-self: end; background: rgb(11 17 15 / 92%); border-top: 1px solid rgb(255 255 255 / 13%); padding: 10px max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); z-index: 2; }
+.player-zone {
+  grid-row: 3;
+  width: 100%;
+  min-width: 0;
+  align-self: end;
+  background-color: rgb(11 17 17 / 96%);
+  background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / 2%) 0 1px, transparent 1px 11px);
+  border-top: 1px solid rgb(255 255 255 / 18%);
+  box-shadow: inset 0 12px 30px rgb(0 0 0 / 22%), 0 -12px 30px rgb(0 0 0 / 16%);
+  padding: 10px max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  z-index: 2;
+}
 .player-action-row { max-width: 1100px; margin: 0 auto 8px; display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 10px; }
 .player-action-row p { margin: 0; text-align: center; font-size: 12px; color: #bfcac5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uno-toggle input { position: absolute; opacity: 0; pointer-events: none; }
 .uno-toggle span { height: 38px; padding: 0 14px; display: grid; place-items: center; border-radius: 4px; border: 1px solid #59605d; color: #c5cfca; font-size: 12px; font-weight: 900; cursor: pointer; }
 .uno-toggle input:checked + span { color: white; border-color: var(--red); background: var(--red); }
-.hand { min-height: 158px; max-width: 1100px; margin: 0 auto; display: flex; align-items: end; justify-content: center; overflow-x: auto; overflow-y: visible; padding: 38px 30px 4px; scrollbar-width: thin; touch-action: pan-x; }
+.hand { position: relative; min-height: 158px; max-width: 1100px; margin: 0 auto; display: flex; align-items: end; justify-content: center; overflow-x: auto; overflow-y: visible; padding: 38px 30px 4px; scrollbar-width: thin; touch-action: pan-x; }
 .hand .card {
-  width: clamp(74px, 8vw, 96px);
-  margin-left: clamp(-30px, -2.2vw, -14px);
+  width: var(--hand-card-width, clamp(74px, 8vw, 96px));
+  margin-left: var(--hand-card-overlap, clamp(-30px, -2.2vw, -14px));
   cursor: grab;
   z-index: var(--card-order, 1);
   transform: translateY(var(--fan-y, 0px)) rotate(var(--fan-angle, 0deg));
@@ -842,6 +853,40 @@ input {
   0% { opacity: 0; transform: translate(-50%, -50%) scale(.4) rotate(-12deg); }
   32% { opacity: 1; transform: translate(-50%, -58%) scale(1.28) rotate(7deg); }
   100% { opacity: 0; transform: translate(-50%, -95%) scale(.88) rotate(0); }
+}
+
+@media (min-width: 761px) {
+  .opponents { bottom: 268px; }
+  .player-zone { padding: 11px 18px 14px; }
+  .player-action-row { width: 100%; max-width: 1480px; }
+  .hand {
+    width: 100%;
+    max-width: none;
+    min-height: 190px;
+    overflow: visible;
+    padding: 50px 40px 5px;
+    scrollbar-width: none;
+    touch-action: none;
+  }
+  .hand::-webkit-scrollbar { display: none; }
+  .hand::before {
+    content: "";
+    position: absolute;
+    inset: 28px 6px 0;
+    z-index: 0;
+    border: 1px solid rgb(255 255 255 / 9%);
+    border-bottom: 0;
+    border-radius: 6px 6px 0 0;
+    background-image:
+      repeating-linear-gradient(90deg, rgb(255 255 255 / 2%) 0 1px, transparent 1px 24px),
+      repeating-linear-gradient(0deg, rgb(242 200 75 / 2.5%) 0 1px, transparent 1px 24px);
+    box-shadow: inset 0 18px 32px rgb(0 0 0 / 18%);
+    pointer-events: none;
+  }
+  .hand[data-density="dense"] .card:hover,
+  .hand[data-density="dense"] .card:focus-visible {
+    transform: translateY(calc(var(--fan-y, 0px) - 30px)) rotate(var(--fan-angle, 0deg)) scale(1.08);
+  }
 }
 
 @media (max-width: 760px) {

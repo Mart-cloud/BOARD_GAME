@@ -486,11 +486,12 @@ function renderRoomState() {
     return;
   }
   if (room.status === 'waiting') {
-    renderWaitingRoom(room);
     showView('room');
+    renderWaitingRoom(room);
   } else {
-    renderGame(room);
     showView('game');
+    renderGame(room);
+    scheduleHandLayout();
   }
 }
 
@@ -1240,8 +1241,11 @@ function renderHand(room, isMyTurn) {
   const game = room.game;
   const hand = $('#hand');
   hand.replaceChildren();
-  const center = (game.myHand.length - 1) / 2;
-  const totalArc = Math.min(34, Math.max(0, (game.myHand.length - 1) * 4.2));
+  const handCount = game.myHand.length;
+  const center = (handCount - 1) / 2;
+  const totalArc = handCount <= 18
+    ? Math.min(24, Math.max(0, (handCount - 1) * 2.4))
+    : Math.min(32, 24 + (handCount - 18) * 0.35);
   game.myHand.forEach((card, index) => {
     const playable = isMyTurn && canPlay(card, game, game.myHand);
     const element = createCard(card, null, `card${playable ? '' : ' is-unplayable'}${card.id === appState.selectedCardId ? ' is-selected' : ''}`);
@@ -1262,6 +1266,55 @@ function renderHand(room, isMyTurn) {
     });
     hand.append(element);
   });
+  layoutHand();
+}
+
+let handLayoutFrame = 0;
+
+function scheduleHandLayout() {
+  cancelAnimationFrame(handLayoutFrame);
+  handLayoutFrame = requestAnimationFrame(() => {
+    handLayoutFrame = 0;
+    layoutHand();
+  });
+}
+
+function layoutHand() {
+  const hand = $('#hand');
+  if (!hand) return;
+  const cards = $$('#hand .card');
+  if (!window.matchMedia('(min-width: 761px)').matches || cards.length === 0) {
+    hand.style.removeProperty('--hand-card-width');
+    hand.style.removeProperty('--hand-card-overlap');
+    hand.style.removeProperty('--hand-card-step');
+    delete hand.dataset.density;
+    return;
+  }
+
+  const count = cards.length;
+  if (hand.clientWidth <= 80) return;
+  const cardWidth = count <= 18
+    ? 100
+    : count <= 36
+      ? 100 - (count - 18) * 0.65
+      : count <= 56
+        ? 88.3 - (count - 36) * 0.215
+        : Math.max(78, 84 - (count - 56) * 0.25);
+  let naturalStep;
+  if (count <= 18) {
+    naturalStep = cardWidth + 10;
+  } else {
+    const gentleOverlap = Math.min(cardWidth * 0.28, (count - 18) * 1.1);
+    naturalStep = cardWidth + 10 - gentleOverlap;
+  }
+  const usableWidth = Math.max(320, hand.clientWidth - 80);
+  const fittedStep = count === 1 ? cardWidth : (usableWidth - cardWidth) / (count - 1);
+  const cardStep = Math.max(8, Math.min(naturalStep, fittedStep));
+
+  hand.style.setProperty('--hand-card-width', `${cardWidth}px`);
+  hand.style.setProperty('--hand-card-step', `${cardStep.toFixed(2)}px`);
+  hand.style.setProperty('--hand-card-overlap', `${(cardStep - cardWidth).toFixed(2)}px`);
+  hand.dataset.density = count <= 18 ? 'spacious' : count <= 36 ? 'compact' : 'dense';
 }
 
 function selectCard(cardId, isMyTurn = true) {
@@ -1608,6 +1661,7 @@ window.addEventListener('resize', () => {
   closeSocialMenu();
   scheduleRingLayout($('#seatList'));
   scheduleRingLayout($('#opponents'));
+  scheduleHandLayout();
 });
 
 async function bootstrap() {
