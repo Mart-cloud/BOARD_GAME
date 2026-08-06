@@ -11,8 +11,27 @@ builder.Services.AddSingleton<TestRoomService>();
 builder.Services.AddHostedService<GameTimerService>();
 
 var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        context.Response.Headers.Pragma = "no-cache";
+        context.Response.Headers.Expires = "0";
+        return Task.CompletedTask;
+    });
+    await next();
+});
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        context.Context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        context.Context.Response.Headers.Pragma = "no-cache";
+        context.Context.Response.Headers.Expires = "0";
+    }
+});
 app.UseWebSockets(new WebSocketOptions
 {
     KeepAliveInterval = TimeSpan.FromSeconds(20)
@@ -22,7 +41,8 @@ app.MapGet("/api/health", () => Results.Ok(new
 {
     status = "ok",
     serverTimeUtc = DateTimeOffset.UtcNow,
-    protocolVersion = 1
+    protocolVersion = 1,
+    webClientVersion = "20260806.1"
 }));
 
 app.MapGet("/api/monitor/{accessKey}", (
@@ -162,7 +182,8 @@ app.MapPost("/api/guest", async (GuestRequest request, IdentityService identitie
         guest.Token,
         guest.Name,
         guest.AvatarId,
-        protocolVersion = 1
+        protocolVersion = 1,
+        webClientVersion = "20260806.1"
     });
 });
 

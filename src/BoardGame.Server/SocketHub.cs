@@ -78,6 +78,8 @@ public sealed class SocketHub
                 await SendAsync(playerId, new
                 {
                     type = "room.snapshot",
+                    serverTimeUtc = DateTimeOffset.UtcNow,
+                    webClientVersion = "20260806.1",
                     payload = view,
                     events = viewerEvents
                 }, cancellationToken);

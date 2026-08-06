@@ -24,6 +24,8 @@ public static class SocketProtocol
         await hub.SendAsync(guest.PlayerId, new
         {
             type = "connection.ready",
+            serverTimeUtc = DateTimeOffset.UtcNow,
+            webClientVersion = "20260806.1",
             payload = new { guest.PlayerId, guest.Name, guest.AvatarId }
         }, cancellationToken);
 

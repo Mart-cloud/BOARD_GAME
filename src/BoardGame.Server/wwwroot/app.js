@@ -3,6 +3,7 @@
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const testAdapter = globalThis.boardGameTestAdapter || null;
+const WEB_CLIENT_VERSION = '20260806.1';
 
 const AVATARS = [
   ['snake', '蛇'], ['crab', '螃蟹'], ['horse', '马'], ['donkey', '驴'],
@@ -43,6 +44,7 @@ const appState = {
   volume: 0.7,
   audioContext: null,
   unoAudio: null,
+  unoAudioUnlockPromise: null,
   unoAudioPlayToken: 0,
   unoAudioUnlocked: false,
   unoAudioActive: false,
@@ -59,7 +61,9 @@ const appState = {
   turnStartTimer: null,
   announcedTurnSequence: 0,
   socialMenuTargetPlayerId: null,
-  deferShuffleAnimation: false
+  deferShuffleAnimation: false,
+  serverEpochAtSync: null,
+  monotonicTimeAtSync: null
 };
 
 const views = {
@@ -157,6 +161,20 @@ function setGameVolume(value, persist = true) {
   if (appState.unoAudio) appState.unoAudio.volume = appState.volume;
 }
 
+function synchronizeServerClock(serverTimeUtc) {
+  const serverTime = new Date(serverTimeUtc).getTime();
+  if (!Number.isFinite(serverTime)) return;
+  appState.serverEpochAtSync = serverTime;
+  appState.monotonicTimeAtSync = performance.now();
+}
+
+function serverNow() {
+  if (!Number.isFinite(appState.serverEpochAtSync) || !Number.isFinite(appState.monotonicTimeAtSync)) {
+    return Date.now();
+  }
+  return appState.serverEpochAtSync + (performance.now() - appState.monotonicTimeAtSync);
+}
+
 function getAudioContext() {
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   if (!AudioContext) return null;
@@ -205,19 +223,46 @@ function prepareUnoAudio() {
 
 function unlockUnoAudioPlayback() {
   const audio = prepareUnoAudio();
-  if (appState.unoAudioUnlocked) return;
+  if (appState.unoAudioUnlocked) return Promise.resolve(true);
+  if (appState.unoAudioUnlockPromise) return appState.unoAudioUnlockPromise;
   audio.muted = true;
-  audio.play().then(() => {
+  appState.unoAudioUnlockPromise = audio.play().then(() => {
     appState.unoAudioUnlocked = true;
     if (!appState.unoAudioActive) {
       audio.pause();
       audio.currentTime = 0;
     }
     audio.muted = false;
+    return true;
   }).catch(error => {
     appState.unoAudioLastError = `${error.name}: ${error.message}`;
     audio.muted = false;
+    return false;
+  }).finally(() => {
+    appState.unoAudioUnlockPromise = null;
   });
+  return appState.unoAudioUnlockPromise;
+}
+
+function removeAudioUnlockListeners() {
+  document.removeEventListener('pointerdown', handleAudioUnlockGesture);
+  document.removeEventListener('touchstart', handleAudioUnlockGesture);
+  document.removeEventListener('click', handleAudioUnlockGesture);
+  document.removeEventListener('keydown', handleAudioUnlockGesture);
+}
+
+function handleAudioUnlockGesture() {
+  getAudioContext();
+  unlockUnoAudioPlayback().then(unlocked => {
+    if (unlocked) removeAudioUnlockListeners();
+  });
+}
+
+function installAudioUnlockListeners() {
+  document.addEventListener('pointerdown', handleAudioUnlockGesture, { passive: true });
+  document.addEventListener('touchstart', handleAudioUnlockGesture, { passive: true });
+  document.addEventListener('click', handleAudioUnlockGesture, { passive: true });
+  document.addEventListener('keydown', handleAudioUnlockGesture);
 }
 
 function unoEffectTiming(room, synchronizeWithTurn) {
@@ -227,8 +272,8 @@ function unoEffectTiming(room, synchronizeWithTurn) {
   const turnStartsAt = new Date(room?.game?.turnStartsUtc).getTime();
   const scheduledStart = synchronizeWithTurn && Number.isFinite(turnStartsAt)
     ? turnStartsAt - duration
-    : Date.now();
-  const elapsed = Math.min(duration, Math.max(0, Date.now() - scheduledStart));
+    : serverNow();
+  const elapsed = Math.min(duration, Math.max(0, serverNow() - scheduledStart));
   return { duration, scheduledStart, elapsed, remaining: duration - elapsed };
 }
 
@@ -243,7 +288,7 @@ function playUnoSound(timing) {
 
   const startPlayback = () => {
     if (token !== appState.unoAudioPlayToken) return;
-    const elapsed = Math.min(timing.duration, Math.max(0, Date.now() - timing.scheduledStart));
+    const elapsed = Math.min(timing.duration, Math.max(0, serverNow() - timing.scheduledStart));
     if (elapsed >= timing.duration) return;
     try {
       audio.currentTime = elapsed / 1000;
@@ -392,6 +437,12 @@ function send(type, payload = {}) {
 }
 
 function handleServerMessage(message) {
+  synchronizeServerClock(message.serverTimeUtc);
+  if (message.webClientVersion && message.webClientVersion !== WEB_CLIENT_VERSION) {
+    location.reload();
+    return;
+  }
+
   if (message.type === 'connection.ready') {
     showView(appState.room ? (appState.room.status === 'waiting' ? 'room' : 'game') : 'home');
     send('state.sync');
@@ -621,7 +672,7 @@ function updateDirectionIndicator(direction) {
 
 function millisecondsUntilTurnStarts(game) {
   if (!game?.turnStartsUtc) return 0;
-  return Math.max(0, new Date(game.turnStartsUtc).getTime() - Date.now());
+  return Math.max(0, new Date(game.turnStartsUtc).getTime() - serverNow());
 }
 
 function scheduleTurnStart(room) {
@@ -766,7 +817,7 @@ function renderGameSettings(room) {
   const actions = $('#endVoteActions');
   const playerList = $('#endVotePlayers');
   const settingsButton = $('#gameSettingsButton');
-  const now = Date.now();
+  const now = serverNow();
   const cooldownRemaining = game.endRequestCooldownUntilUtc
     ? Math.max(0, Math.ceil((new Date(game.endRequestCooldownUntilUtc).getTime() - now) / 1000))
     : 0;
@@ -1509,8 +1560,7 @@ $('#volumeSlider').addEventListener('input', event => {
   getAudioContext();
   setGameVolume(Number(event.target.value) / 100);
 });
-document.addEventListener('pointerdown', getAudioContext, { once: true });
-document.addEventListener('pointerdown', unlockUnoAudioPlayback, { once: true });
+installAudioUnlockListeners();
 $('#requestEndButton').addEventListener('click', () => {
   const game = appState.room?.game;
   if (game) send('game.requestEnd', { expectedVersion: game.version });
@@ -1635,7 +1685,7 @@ function updateTurnUrgency() {
   const turnWaiting = millisecondsUntilTurnStarts(game) > 0;
   const remaining = turnWaiting
     ? Number(game.turnSeconds || 45)
-    : Math.max(0, Math.ceil((new Date(game.turnDeadlineUtc).getTime() - Date.now()) / 1000));
+    : Math.max(0, Math.ceil((new Date(game.turnDeadlineUtc).getTime() - serverNow()) / 1000));
   const isMyTurn = game.currentPlayerId === appState.room.myPlayerId && !turnWaiting;
   const isCritical = isMyTurn && remaining <= 3;
   table.classList.toggle('is-my-turn', isMyTurn);
@@ -1701,7 +1751,11 @@ async function bootstrap() {
     });
     return;
   }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' })
+      .then(registration => registration.update())
+      .catch(() => {});
+  }
   const name = localStorage.getItem('boardGameName');
   if (!name) {
     $('#identityDialog').showModal();

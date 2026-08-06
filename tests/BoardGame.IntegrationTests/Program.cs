@@ -22,13 +22,31 @@ var baseUrl = args.FirstOrDefault() ?? "http://127.0.0.1:5080";
 var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
 var suffix = Guid.NewGuid().ToString("N")[..6];
 
+using (var shellResponse = await http.GetAsync("/"))
+{
+    shellResponse.EnsureSuccessStatusCode();
+    var shell = await shellResponse.Content.ReadAsStringAsync();
+    if (shellResponse.Headers.CacheControl?.NoStore != true ||
+        !shell.Contains("/styles.css?v=20260806.1", StringComparison.Ordinal) ||
+        !shell.Contains("/app.js?v=20260806.1", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("The Web shell was cacheable or referenced unversioned assets.");
+    }
+}
+Console.WriteLine("PASS  Web shell disables stale caches and references versioned assets");
+
 var hostIdentity = await CreateGuestAsync(http, $"房主-{suffix}", "cat");
 var guestIdentity = await CreateGuestAsync(http, $"玩家-{suffix}", "shark");
 await using var host = await TestClient.ConnectAsync(baseUrl, hostIdentity);
 await using var guest = await TestClient.ConnectAsync(baseUrl, guestIdentity);
 
-await host.ExpectAsync(root => TypeOf(root) == "connection.ready", "host connection.ready");
-await guest.ExpectAsync(root => TypeOf(root) == "connection.ready", "guest connection.ready");
+var hostReady = await host.ExpectAsync(root => TypeOf(root) == "connection.ready", "host connection.ready");
+var guestReady = await guest.ExpectAsync(root => TypeOf(root) == "connection.ready", "guest connection.ready");
+if (!HasClockMetadata(hostReady) || !HasClockMetadata(guestReady))
+{
+    throw new InvalidOperationException("Connection metadata did not include the server clock and Web client version.");
+}
+Console.WriteLine("PASS  connections receive server clock and Web client version metadata");
 
 await host.SendAsync("room.create", new { maxPlayers = 10 });
 var hostRoom = await host.ExpectAsync(
@@ -37,7 +55,8 @@ var hostRoom = await host.ExpectAsync(
 var roomCode = hostRoom.GetProperty("payload").GetProperty("code").GetString()
     ?? throw new InvalidOperationException("Room code was missing.");
 if (hostRoom.GetProperty("payload").GetProperty("maxPlayers").GetInt32() != 10 ||
-    AvatarOf(hostRoom, hostIdentity.PlayerId) != "cat")
+    AvatarOf(hostRoom, hostIdentity.PlayerId) != "cat" ||
+    !HasClockMetadata(hostRoom))
 {
     throw new InvalidOperationException("Ten-player capacity or host avatar was not preserved.");
 }
@@ -217,7 +236,7 @@ await host.ExpectAsync(
     "new match started after every player readied again");
 Console.WriteLine("PASS  host started a new match after every player readied again");
 
-Console.WriteLine("\n18/18 integration checks passed.");
+Console.WriteLine("\n20/20 integration checks passed.");
 return 0;
 
 static async Task<GuestIdentity> CreateGuestAsync(HttpClient http, string name, string avatarId)
@@ -234,6 +253,13 @@ static async Task<GuestIdentity> CreateGuestAsync(HttpClient http, string name, 
 }
 
 static string? TypeOf(JsonElement root) => root.TryGetProperty("type", out var value) ? value.GetString() : null;
+
+static bool HasClockMetadata(JsonElement root) =>
+    root.TryGetProperty("serverTimeUtc", out var serverTime) &&
+    serverTime.ValueKind == JsonValueKind.String &&
+    DateTimeOffset.TryParse(serverTime.GetString(), out _) &&
+    root.TryGetProperty("webClientVersion", out var version) &&
+    version.GetString() == "20260806.1";
 
 static HashSet<string> EventNames(JsonElement root) =>
     root.TryGetProperty("events", out var events) && events.ValueKind == JsonValueKind.Array
