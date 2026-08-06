@@ -15,6 +15,8 @@ GameEventsRemainPublicWithoutDrawPlayabilityHints();
 Console.WriteLine("PASS  public game events include UNO without draw playability hints");
 SocialInteractionsValidateKindsAndCooldown();
 Console.WriteLine("PASS  social interactions validate kinds without changing game state");
+NewAvatarIdsAreAccepted();
+Console.WriteLine("PASS  new animal avatars are accepted by the server catalog");
 
 var baseUrl = args.FirstOrDefault() ?? "http://127.0.0.1:5080";
 var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
@@ -259,6 +261,17 @@ static string? AvatarOf(JsonElement root, string playerId) =>
 
 static bool IsNullOrMissing(JsonElement element, string propertyName) =>
     !element.TryGetProperty(propertyName, out var value) || value.ValueKind == JsonValueKind.Null;
+
+static void NewAvatarIdsAreAccepted()
+{
+    foreach (var avatarId in new[] { "capybara", "penguin", "rabbit", "cockroach" })
+    {
+        if (AvatarCatalog.Normalize(avatarId) != avatarId)
+        {
+            throw new InvalidOperationException($"Avatar {avatarId} was not accepted by the server catalog.");
+        }
+    }
+}
 
 static void RoomIdleMaintenanceClosesRoom()
 {

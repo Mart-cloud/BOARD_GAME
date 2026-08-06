@@ -8,7 +8,8 @@ const AVATARS = [
   ['snake', '蛇'], ['crab', '螃蟹'], ['horse', '马'], ['donkey', '驴'],
   ['camel', '骆驼'], ['crocodile', '鳄鱼'], ['shark', '鲨鱼'], ['cat', '猫'],
   ['dog', '狗'], ['butterfly', '蝴蝶'], ['sheep', '羊'], ['cow', '牛'],
-  ['elephant', '大象'], ['tiger', '老虎'], ['zebra', '斑马'], ['gorilla', '猩猩']
+  ['elephant', '大象'], ['tiger', '老虎'], ['zebra', '斑马'], ['gorilla', '猩猩'],
+  ['capybara', '卡皮巴拉（水豚）'], ['penguin', '企鹅'], ['rabbit', '兔子'], ['cockroach', '蟑螂']
 ];
 
 const SOCIAL_INTERACTIONS = {

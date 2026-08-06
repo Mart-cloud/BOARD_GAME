@@ -28,6 +28,36 @@ try {
     throw new Error(`Test room assets are not versioned: ${JSON.stringify(assets)}`);
   }
 
+  const avatarAssets = await page.evaluate(async () => {
+    const expected = {
+      capybara: '卡皮巴拉（水豚）',
+      penguin: '企鹅',
+      rabbit: '兔子',
+      cockroach: '蟑螂'
+    };
+    const results = [];
+    for (const [id, label] of Object.entries(expected)) {
+      const inputs = [...document.querySelectorAll(`input[type="radio"][value="${id}"]`)];
+      const images = inputs.map(input => input.closest('.avatar-option')?.querySelector('img'));
+      await Promise.all(images.filter(Boolean).map(image => image.decode()));
+      results.push({
+        id,
+        label,
+        pickerCount: inputs.length,
+        titleMatches: inputs.every(input => input.closest('.avatar-option')?.title === label),
+        imagesValid: images.length === 2 && images.every(image =>
+          image?.naturalWidth === 64 && image?.naturalHeight === 64 && image.alt === label)
+      });
+    }
+    return results;
+  });
+  if (avatarAssets.some(avatar => avatar.pickerCount !== 2 || !avatar.titleMatches || !avatar.imagesValid)) {
+    throw new Error(`New avatar assets are not wired into both pickers: ${JSON.stringify(avatarAssets)}`);
+  }
+  await page.locator('#identityDialog').evaluate(dialog => dialog.showModal());
+  await page.screenshot({ path: path.join(output, 'avatar-picker-expanded-desktop.png') });
+  await page.locator('#identityDialog').evaluate(dialog => dialog.close());
+
   await page.locator('#testConsoleToggle').click();
   await page.locator('#testConsolePanel.is-open').waitFor();
   await page.waitForTimeout(240);
@@ -437,7 +467,7 @@ try {
   await page.screenshot({ path: path.join(output, 'turn-indicators-mobile.png') });
   await page.screenshot({ path: path.join(output, 'uno-comic-mobile.png') });
 
-  console.log(JSON.stringify({ assets, consoleLayout, tableColors, penaltyIndicatorStarted, penaltyIndicatorStacked, normal, normalBreathe, critical, criticalBreathe, preview, reversed, unoDesktop, unoIntermission, turnAfterUno, drawPenalty, drawNormal, splitDrawPlan, splitDrawBefore, splitDrawShuffle, splitDrawAfter, automaticSplitBefore, automaticSplitAfter, mobile, penaltyIndicatorMobile, unoMobile, screenshots: output }, null, 2));
+  console.log(JSON.stringify({ assets, avatarAssets, consoleLayout, tableColors, penaltyIndicatorStarted, penaltyIndicatorStacked, normal, normalBreathe, critical, criticalBreathe, preview, reversed, unoDesktop, unoIntermission, turnAfterUno, drawPenalty, drawNormal, splitDrawPlan, splitDrawBefore, splitDrawShuffle, splitDrawAfter, automaticSplitBefore, automaticSplitAfter, mobile, penaltyIndicatorMobile, unoMobile, screenshots: output }, null, 2));
   await context.close();
 } finally {
   await browser.close();

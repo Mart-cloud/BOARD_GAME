@@ -8,7 +8,7 @@ public static class AvatarCatalog
     [
         "snake", "crab", "horse", "donkey", "camel", "crocodile", "shark",
         "cat", "dog", "butterfly", "sheep", "cow", "elephant", "tiger",
-        "zebra", "gorilla"
+        "zebra", "gorilla", "capybara", "penguin", "rabbit", "cockroach"
     ];
 
     private static readonly HashSet<string> ValidIds = new(All, StringComparer.Ordinal);

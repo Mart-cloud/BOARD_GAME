@@ -70,7 +70,8 @@ public sealed class TestRoomService
 {
     private static readonly string[] AvatarIds =
     [
-        "cat", "shark", "snake", "crab", "horse", "donkey", "camel", "crocodile", "dog", "tiger"
+        "cat", "shark", "snake", "crab", "horse", "donkey", "camel", "crocodile", "dog", "tiger",
+        "capybara", "penguin", "rabbit", "cockroach"
     ];
 
     private readonly object _gate = new();
