@@ -14,6 +14,7 @@ await fs.mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath, headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await context.addInitScript(() => localStorage.setItem('boardGameVolume', '0'));
   const page = await context.newPage();
   await page.goto(`${serverUrl}/test_room`, { waitUntil: 'networkidle' });
   await page.locator('#gameView').waitFor({ state: 'visible' });
@@ -139,6 +140,76 @@ try {
   }
   await page.screenshot({ path: path.join(output, 'direction-reverse-desktop.png') });
 
+  await page.locator('#testUnoPreview').click();
+  await page.waitForFunction(() => eval('appState.unoAudio').readyState >= HTMLMediaElement.HAVE_METADATA);
+  await page.waitForTimeout(260);
+  const unoDesktop = await page.evaluate(() => {
+    const effect = document.querySelector('.uno-comic-effect');
+    const burst = effect?.querySelector('.uno-comic-burst');
+    const rect = burst?.getBoundingClientRect();
+    const audio = eval('appState.unoAudio');
+    return {
+      volume: eval('appState.volume'),
+      effectCount: document.querySelectorAll('.uno-comic-effect').length,
+      rayCount: effect?.querySelectorAll('.uno-comic-rays i').length || 0,
+      label: burst?.textContent.trim() || '',
+      animation: burst ? getComputedStyle(burst).animationName : '',
+      animationDuration: burst ? getComputedStyle(burst).animationDuration : '',
+      audioUrl: audio.currentSrc || audio.src,
+      audioDuration: audio.duration,
+      audioCurrentTime: audio.currentTime,
+      audioPaused: audio.paused,
+      audioReadyState: audio.readyState,
+      audioNetworkState: audio.networkState,
+      audioCanPlay: audio.canPlayType('audio/mp4'),
+      audioError: audio.error ? `${audio.error.code}: ${audio.error.message}` : eval('appState.unoAudioLastError'),
+      inside: Boolean(rect && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight)
+    };
+  });
+  if (unoDesktop.volume !== .7 || unoDesktop.effectCount !== 1 || unoDesktop.rayCount !== 12 ||
+      !unoDesktop.label.includes('UNO!') || unoDesktop.animation !== 'uno-comic-burst' ||
+      unoDesktop.animationDuration !== '2.304s' || !unoDesktop.audioUrl.endsWith('/assets/audio/uno.wav') ||
+      Math.abs(unoDesktop.audioDuration - 2.304) > .02 || unoDesktop.audioCurrentTime <= 0 ||
+      unoDesktop.audioPaused || !unoDesktop.inside) {
+    throw new Error(`UNO desktop preview is invalid: ${JSON.stringify(unoDesktop)}`);
+  }
+  await page.screenshot({ path: path.join(output, 'uno-comic-desktop.png') });
+
+  await page.evaluate(() => {
+    const room = eval('appState.room');
+    const now = Date.now();
+    room.game.turnSequence += 1;
+    room.game.turnSeconds = 45;
+    room.game.turnStartsUtc = new Date(now + 800).toISOString();
+    room.game.turnDeadlineUtc = new Date(now + 45_800).toISOString();
+    renderGame(room);
+  });
+  await page.waitForTimeout(120);
+  const unoIntermission = await page.evaluate(() => ({
+    timer: document.querySelector('#timerValue').textContent,
+    timerClasses: document.querySelector('.timer').className,
+    tableClasses: document.querySelector('#gameTable').className,
+    turnBadge: document.querySelector('#turnBadge').textContent,
+    hint: document.querySelector('#actionHint').textContent,
+    drawDisabled: document.querySelector('#drawPile').disabled
+  }));
+  if (unoIntermission.timer !== '45' || !unoIntermission.timerClasses.includes('is-paused') ||
+      unoIntermission.tableClasses.includes('is-my-turn') || !unoIntermission.turnBadge.includes('即将开始') ||
+      !unoIntermission.hint.includes('特效结束后') || !unoIntermission.drawDisabled) {
+    throw new Error(`UNO intermission did not pause the next turn: ${JSON.stringify(unoIntermission)}`);
+  }
+  await page.waitForTimeout(760);
+  const turnAfterUno = await page.evaluate(() => ({
+    timerClasses: document.querySelector('.timer').className,
+    tableClasses: document.querySelector('#gameTable').className,
+    turnAnnouncement: document.querySelector('#turnAnnouncement').textContent,
+    drawDisabled: document.querySelector('#drawPile').disabled
+  }));
+  if (turnAfterUno.timerClasses.includes('is-paused') || !turnAfterUno.tableClasses.includes('is-my-turn') ||
+      !turnAfterUno.turnAnnouncement.includes('轮到你了') || turnAfterUno.drawDisabled) {
+    throw new Error(`Next turn did not start independently after UNO: ${JSON.stringify(turnAfterUno)}`);
+  }
+
   await page.locator('#testConsoleClose').click();
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -158,9 +229,28 @@ try {
   if (mobile.overlapArea > 0 || mobile.indicators.left < 0 || mobile.indicators.right > mobile.viewportWidth) {
     throw new Error(`Mobile indicators overlap or overflow: ${JSON.stringify(mobile)}`);
   }
+  await page.evaluate(() => {
+    const room = eval('appState.room');
+    animateUnoDeclaration(room, room.game.currentPlayerId);
+  });
+  await page.waitForTimeout(260);
+  const unoMobile = await page.locator('.uno-comic-burst').evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      viewportWidth: innerWidth,
+      viewportHeight: innerHeight,
+      inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+    };
+  });
+  if (!unoMobile.inside) throw new Error(`UNO mobile preview is out of bounds: ${JSON.stringify(unoMobile)}`);
   await page.screenshot({ path: path.join(output, 'turn-indicators-mobile.png') });
+  await page.screenshot({ path: path.join(output, 'uno-comic-mobile.png') });
 
-  console.log(JSON.stringify({ assets, consoleLayout, tableColors, normal, normalBreathe, critical, criticalBreathe, preview, reversed, mobile, screenshots: output }, null, 2));
+  console.log(JSON.stringify({ assets, consoleLayout, tableColors, normal, normalBreathe, critical, criticalBreathe, preview, reversed, unoDesktop, unoIntermission, turnAfterUno, mobile, unoMobile, screenshots: output }, null, 2));
   await context.close();
 } finally {
   await browser.close();

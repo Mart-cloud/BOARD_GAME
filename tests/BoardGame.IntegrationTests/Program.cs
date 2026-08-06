@@ -11,8 +11,8 @@ RoomIdleMaintenanceClosesRoom();
 Console.WriteLine("PASS  idle room closed after ten minutes");
 TestRoomHarnessControlsCards();
 Console.WriteLine("PASS  local test room controls cards and turns");
-GameEventsNoLongerExposeDrawPlayabilityHints();
-Console.WriteLine("PASS  draw playability hints were removed from the protocol");
+GameEventsRemainPublicWithoutDrawPlayabilityHints();
+Console.WriteLine("PASS  public game events include UNO without draw playability hints");
 SocialInteractionsValidateKindsAndCooldown();
 Console.WriteLine("PASS  social interactions validate kinds without changing game state");
 
@@ -79,9 +79,13 @@ var started = await host.ExpectAsync(
 var game = started.GetProperty("payload").GetProperty("game");
 if (game.GetProperty("pendingDrawCount").GetInt32() != 0 ||
     game.GetProperty("mustPlayAfterPenalty").GetBoolean() ||
-    game.GetProperty("hasDrawnThisTurn").GetBoolean())
+    game.GetProperty("hasDrawnThisTurn").GetBoolean() ||
+    game.GetProperty("unoAnnouncementMilliseconds").GetInt32() != 2304 ||
+    game.GetProperty("turnSeconds").GetInt32() <= 0 ||
+    game.GetProperty("turnStartsUtc").GetDateTimeOffset() >
+        game.GetProperty("turnDeadlineUtc").GetDateTimeOffset())
 {
-    throw new InvalidOperationException("A new match returned invalid draw-penalty state.");
+    throw new InvalidOperationException("A new match returned invalid draw or timing state.");
 }
 var currentPlayerId = game.GetProperty("currentPlayerId").GetString();
 var startingVersion = game.GetProperty("version").GetInt64();
@@ -474,14 +478,14 @@ static void TestRoomHarnessControlsCards()
     }
 }
 
-static void GameEventsNoLongerExposeDrawPlayabilityHints()
+static void GameEventsRemainPublicWithoutDrawPlayabilityHints()
 {
     var distribution = GameEventVisibility.Split(
-        ["card_drawn", "post_draw_card_played"]);
-    if (!distribution.PublicEvents.SequenceEqual(["card_drawn", "post_draw_card_played"]) ||
+        ["card_drawn", "post_draw_card_played", "uno_declared"]);
+    if (!distribution.PublicEvents.SequenceEqual(["card_drawn", "post_draw_card_played", "uno_declared"]) ||
         distribution.PrivateEvents.Count != 0)
     {
-        throw new InvalidOperationException("Draw events unexpectedly created private playability hints.");
+        throw new InvalidOperationException("Public game events were distributed incorrectly.");
     }
 }
 

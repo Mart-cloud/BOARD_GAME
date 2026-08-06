@@ -1,5 +1,5 @@
-const CACHE = 'board-game-shell-v16';
-const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/assets/app-icon.svg'];
+const CACHE = 'board-game-shell-v21';
+const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/assets/app-icon.svg', '/assets/audio/uno.wav'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));

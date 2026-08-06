@@ -16,6 +16,8 @@ const SOCIAL_INTERACTIONS = {
   tomato: { icon: '🍅' },
   rose: { icon: '🌹' }
 };
+const UNO_SOUND_URL = '/assets/audio/uno.wav';
+const UNO_FALLBACK_DURATION_MS = 2304;
 
 const appState = {
   guest: null,
@@ -31,6 +33,11 @@ const appState = {
   shownResultMatchId: null,
   volume: 0.7,
   audioContext: null,
+  unoAudio: null,
+  unoAudioPlayToken: 0,
+  unoAudioUnlocked: false,
+  unoAudioActive: false,
+  unoAudioLastError: null,
   cardDrag: null,
   connectionTimer: null,
   animationMatchId: null,
@@ -39,6 +46,8 @@ const appState = {
   observedTurnSequence: 0,
   discardHistory: [],
   turnAnnouncementTimer: null,
+  turnStartTimer: null,
+  announcedTurnSequence: 0,
   socialMenuTargetPlayerId: null
 };
 
@@ -124,12 +133,16 @@ async function copyRoomCode(code) {
   toast(copied ? '房间码已复制。' : `房间码：${code}`, !copied);
 }
 
-function setGameVolume(value) {
+function setGameVolume(value, persist = true) {
   appState.volume = Math.max(0, Math.min(1, Number(value)));
-  localStorage.setItem('boardGameVolume', String(appState.volume));
+  if (persist) {
+    localStorage.setItem('boardGameVolume', String(appState.volume));
+    localStorage.setItem('boardGameVolumeUserSet', '1');
+  }
   $('#volumeSlider').value = String(Math.round(appState.volume * 100));
   $('#volumeValue').textContent = `${Math.round(appState.volume * 100)}%`;
   $$('audio, video').forEach(media => { media.volume = appState.volume; });
+  if (appState.unoAudio) appState.unoAudio.volume = appState.volume;
 }
 
 function getAudioContext() {
@@ -166,6 +179,79 @@ function playGameSound(eventName) {
   oscillator.connect(gain).connect(context.destination);
   oscillator.start();
   oscillator.stop(context.currentTime + profile[1]);
+}
+
+function prepareUnoAudio() {
+  if (appState.unoAudio) return appState.unoAudio;
+  const audio = new Audio(UNO_SOUND_URL);
+  audio.preload = 'auto';
+  audio.volume = appState.volume;
+  audio.load();
+  appState.unoAudio = audio;
+  return audio;
+}
+
+function unlockUnoAudioPlayback() {
+  const audio = prepareUnoAudio();
+  if (appState.unoAudioUnlocked) return;
+  audio.muted = true;
+  audio.play().then(() => {
+    appState.unoAudioUnlocked = true;
+    if (!appState.unoAudioActive) {
+      audio.pause();
+      audio.currentTime = 0;
+    }
+    audio.muted = false;
+  }).catch(error => {
+    appState.unoAudioLastError = `${error.name}: ${error.message}`;
+    audio.muted = false;
+  });
+}
+
+function unoEffectTiming(room, synchronizeWithTurn) {
+  const duration = Math.max(
+    1,
+    Number(room?.game?.unoAnnouncementMilliseconds || UNO_FALLBACK_DURATION_MS));
+  const turnStartsAt = new Date(room?.game?.turnStartsUtc).getTime();
+  const scheduledStart = synchronizeWithTurn && Number.isFinite(turnStartsAt)
+    ? turnStartsAt - duration
+    : Date.now();
+  const elapsed = Math.min(duration, Math.max(0, Date.now() - scheduledStart));
+  return { duration, scheduledStart, elapsed, remaining: duration - elapsed };
+}
+
+function playUnoSound(timing) {
+  const token = ++appState.unoAudioPlayToken;
+  if (appState.volume <= 0 || timing.remaining <= 0) return;
+  const audio = prepareUnoAudio();
+  audio.pause();
+  audio.muted = false;
+  appState.unoAudioActive = true;
+  audio.onended = () => { appState.unoAudioActive = false; };
+
+  const startPlayback = () => {
+    if (token !== appState.unoAudioPlayToken) return;
+    const elapsed = Math.min(timing.duration, Math.max(0, Date.now() - timing.scheduledStart));
+    if (elapsed >= timing.duration) return;
+    try {
+      audio.currentTime = elapsed / 1000;
+      audio.volume = appState.volume;
+      audio.play().then(() => {
+        appState.unoAudioUnlocked = true;
+      }).catch(error => {
+        appState.unoAudioLastError = `${error.name}: ${error.message}`;
+        appState.unoAudioActive = false;
+      });
+    } catch {
+      // Some browsers need one more metadata/canplay cycle before seeking.
+    }
+  };
+
+  if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    startPlayback();
+  } else {
+    audio.addEventListener('loadedmetadata', startPlayback, { once: true });
+  }
 }
 
 function avatarUrl(avatarId) {
@@ -312,9 +398,13 @@ function handleServerMessage(message) {
     if (!handIds.has(appState.selectedCardId)) appState.selectedCardId = null;
     renderRoomState();
     (message.events || []).forEach(eventName => {
-      if (eventMessages[eventName]) toast(eventMessages[eventName]);
+      const eventMessage = eventName === 'uno_declared'
+        ? unoDeclarationMessage(appState.room)
+        : eventMessages[eventName];
+      if (eventMessage) toast(eventMessage);
       playGameSound(eventName);
       if (eventName === 'direction_reversed') animateDirectionChange();
+      if (eventName === 'uno_declared') animateUnoDeclaration(appState.room);
     });
     if ((message.events || []).includes('end_vote_started') &&
         appState.room?.game?.endVote &&
@@ -496,6 +586,25 @@ function updateDirectionIndicator(direction) {
   indicator.title = label;
 }
 
+function millisecondsUntilTurnStarts(game) {
+  if (!game?.turnStartsUtc) return 0;
+  return Math.max(0, new Date(game.turnStartsUtc).getTime() - Date.now());
+}
+
+function scheduleTurnStart(room) {
+  clearTimeout(appState.turnStartTimer);
+  appState.turnStartTimer = null;
+  const delay = millisecondsUntilTurnStarts(room?.game);
+  if (delay <= 0) return;
+  const matchId = room.game.matchId;
+  const turnSequence = room.game.turnSequence;
+  appState.turnStartTimer = window.setTimeout(() => {
+    const latest = appState.room;
+    if (latest?.game?.matchId !== matchId || latest.game.turnSequence !== turnSequence) return;
+    renderGame(latest);
+  }, delay + 30);
+}
+
 function renderGame(room) {
   const game = room.game;
   if (!game) return;
@@ -503,16 +612,21 @@ function renderGame(room) {
   const previousTopCard = appState.observedTopCard;
   const topCardChanged = !matchChanged && previousTopCard?.id !== game.topCard?.id;
   const shuffleChanged = !matchChanged && game.shuffleCount > appState.observedShuffleCount;
-  const turnChanged = matchChanged || game.turnSequence !== appState.observedTurnSequence;
-  const isMyTurn = game.currentPlayerId === room.myPlayerId && game.status === 'playing';
+  const turnAnnouncementPending = matchChanged || game.turnSequence !== appState.announcedTurnSequence;
+  const turnWaiting = game.status === 'playing' && millisecondsUntilTurnStarts(game) > 0;
+  const isMyTurn = game.currentPlayerId === room.myPlayerId && game.status === 'playing' && !turnWaiting;
   $('#gameTable').dataset.activeColor = game.activeColor;
   $('#gameRoomCode').textContent = `房间 ${room.code}`;
   updateDirectionIndicator(game.direction);
   $('#drawCount').textContent = game.pendingDrawCount > 0 ? `+${game.pendingDrawCount}` : game.drawPileCount;
-  $('#turnBadge').textContent = isMyTurn ? '你的回合' : `${game.currentPlayerName} 的回合`;
+  $('#turnBadge').textContent = turnWaiting
+    ? `${game.currentPlayerName} 即将开始`
+    : isMyTurn ? '你的回合' : `${game.currentPlayerName} 的回合`;
   $('#turnBadge').classList.toggle('is-mine', isMyTurn);
   $('#actionHint').textContent = game.status === 'finished'
     ? '本局已经结束'
+    : turnWaiting
+      ? `${unoDeclarationPlayer(room)?.name || '玩家'} 喊出 UNO，特效结束后开始下一回合`
     : isMyTurn && game.pendingDrawCount > 0
       ? `只能叠加 +2/+4，或摸取累计的 ${game.pendingDrawCount} 张牌`
       : isMyTurn && game.mustPlayAfterPenalty
@@ -543,9 +657,13 @@ function renderGame(room) {
   renderHand(room, isMyTurn);
   updatePlayButton(isMyTurn);
   renderGameSettings(room);
-  updateTurnUrgency();
+  $('#timerValue').textContent = String(updateTurnUrgency());
+  scheduleTurnStart(room);
 
-  if (turnChanged && game.status === 'playing') showTurnAnnouncement(room);
+  if (turnAnnouncementPending && game.status === 'playing' && !turnWaiting) {
+    showTurnAnnouncement(room);
+    appState.announcedTurnSequence = game.turnSequence;
+  }
   if (topCardChanged) animatePlayedCard(room);
   if (shuffleChanged) window.setTimeout(animateShuffle, topCardChanged ? 260 : 0);
   appState.animationMatchId = game.matchId;
@@ -823,6 +941,62 @@ function animateDirectionChange() {
   window.setTimeout(() => effect.remove(), 980);
 }
 
+function unoDeclarationPlayer(room, playerId = room?.game?.lastPlayedByPlayerId) {
+  return room?.game?.players?.find(player => player.playerId === playerId) || null;
+}
+
+function unoDeclarationMessage(room, playerId) {
+  const player = unoDeclarationPlayer(room, playerId);
+  return player ? `${player.name} 喊出了 UNO！` : eventMessages.uno_declared;
+}
+
+function animateUnoDeclaration(
+  room,
+  playerId = room?.game?.lastPlayedByPlayerId,
+  synchronizeWithTurn = true) {
+  const effects = $('#gameEffects');
+  if (!effects || !room?.game) return;
+  const timing = unoEffectTiming(room, synchronizeWithTurn);
+  if (timing.remaining <= 0) return;
+  playUnoSound(timing);
+
+  const player = unoDeclarationPlayer(room, playerId);
+  const source = $$('.opponent').find(element => element.dataset.playerId === playerId);
+  const effectsRect = effects.getBoundingClientRect();
+  const sourceRect = (source?.querySelector('.opponent-avatar') || source)?.getBoundingClientRect();
+  const originX = sourceRect
+    ? sourceRect.left + sourceRect.width / 2 - effectsRect.left
+    : effectsRect.width / 2;
+  const originY = sourceRect
+    ? sourceRect.top + sourceRect.height / 2 - effectsRect.top
+    : effectsRect.height * .68;
+  const burstX = effectsRect.width / 2;
+  const burstY = effectsRect.height * .42;
+
+  $$('.uno-comic-effect').forEach(effect => effect.remove());
+  const effect = document.createElement('div');
+  effect.className = 'uno-comic-effect';
+  effect.style.setProperty('--uno-origin-x', `${originX.toFixed(1)}px`);
+  effect.style.setProperty('--uno-origin-y', `${originY.toFixed(1)}px`);
+  effect.style.setProperty('--uno-from-x', `${(originX - burstX).toFixed(1)}px`);
+  effect.style.setProperty('--uno-from-y', `${(originY - burstY).toFixed(1)}px`);
+  effect.style.setProperty('--uno-effect-duration', `${timing.duration}ms`);
+  effect.style.setProperty('--uno-effect-delay', `${-timing.elapsed}ms`);
+  const rays = Array.from({ length: 12 }, (_, index) =>
+    `<i style="--uno-ray-angle:${index * 30}deg;--uno-ray-delay:${index * 12}ms"></i>`).join('');
+  effect.innerHTML = `
+    <div class="uno-comic-origin"></div>
+    <div class="uno-comic-rays">${rays}</div>
+    <div class="uno-comic-burst">
+      <div class="uno-comic-burst-inner">
+        <small>${escapeHtml(player?.name || '玩家')} 喊出了</small>
+        <strong>UNO!</strong>
+      </div>
+    </div>`;
+  effects.append(effect);
+  window.setTimeout(() => effect.remove(), timing.remaining + 80);
+}
+
 function animatePlayedCard(room) {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const target = $('#discardPile')?.getBoundingClientRect();
@@ -1091,6 +1265,7 @@ $('#volumeSlider').addEventListener('input', event => {
   setGameVolume(Number(event.target.value) / 100);
 });
 document.addEventListener('pointerdown', getAudioContext, { once: true });
+document.addEventListener('pointerdown', unlockUnoAudioPlayback, { once: true });
 $('#requestEndButton').addEventListener('click', () => {
   const game = appState.room?.game;
   if (game) send('game.requestEnd', { expectedVersion: game.version });
@@ -1209,15 +1384,19 @@ function updateTurnUrgency() {
   const timer = $('.timer');
   if (!game || game.status !== 'playing') {
     table.classList.remove('is-my-turn', 'is-turn-critical');
-    timer.classList.remove('is-critical');
+    timer.classList.remove('is-critical', 'is-paused');
     return 0;
   }
-  const remaining = Math.max(0, Math.ceil((new Date(game.turnDeadlineUtc).getTime() - Date.now()) / 1000));
-  const isMyTurn = game.currentPlayerId === appState.room.myPlayerId;
+  const turnWaiting = millisecondsUntilTurnStarts(game) > 0;
+  const remaining = turnWaiting
+    ? Number(game.turnSeconds || 45)
+    : Math.max(0, Math.ceil((new Date(game.turnDeadlineUtc).getTime() - Date.now()) / 1000));
+  const isMyTurn = game.currentPlayerId === appState.room.myPlayerId && !turnWaiting;
   const isCritical = isMyTurn && remaining <= 3;
   table.classList.toggle('is-my-turn', isMyTurn);
   table.classList.toggle('is-turn-critical', isCritical);
   timer.classList.toggle('is-critical', isCritical);
+  timer.classList.toggle('is-paused', turnWaiting);
   return remaining;
 }
 
@@ -1240,8 +1419,13 @@ window.addEventListener('resize', () => {
 });
 
 async function bootstrap() {
-  const savedVolume = Number(localStorage.getItem('boardGameVolume'));
-  setGameVolume(Number.isFinite(savedVolume) ? savedVolume : 0.7);
+  const savedVolumeValue = localStorage.getItem('boardGameVolume');
+  const volumeWasSetByUser = localStorage.getItem('boardGameVolumeUserSet') === '1';
+  const savedVolume = savedVolumeValue === null || (savedVolumeValue === '0' && !volumeWasSetByUser)
+    ? Number.NaN
+    : Number(savedVolumeValue);
+  setGameVolume(Number.isFinite(savedVolume) ? savedVolume : 0.7, false);
+  prepareUnoAudio();
   const savedAvatar = localStorage.getItem('boardGameAvatar') || 'cat';
   buildAvatarPicker('identityAvatarPicker', 'identityAvatar', savedAvatar);
   buildAvatarPicker('profileAvatarPicker', 'profileAvatar', savedAvatar);
@@ -1259,7 +1443,11 @@ async function bootstrap() {
       deliver: handleServerMessage,
       notify: toast,
       describeEvent: eventName => eventMessages[eventName] || eventName,
-      previewDirectionChange: animateDirectionChange
+      previewDirectionChange: animateDirectionChange,
+      previewUnoDeclaration: playerId => {
+        if (appState.volume <= 0) toast('当前游戏音量为 0%，请先在对局设置中调高音量。', true);
+        animateUnoDeclaration(appState.room, playerId, false);
+      }
     });
     return;
   }

@@ -38,6 +38,7 @@ public sealed record GameActionResult(
 public sealed class UnoGame
 {
     public const int EndVoteSeconds = 20;
+    public const int UnoAnnouncementMilliseconds = 2304;
 
     public string MatchId { get; set; } = string.Empty;
     public List<UnoPlayer> Players { get; set; } = [];
@@ -55,6 +56,8 @@ public sealed class UnoGame
     public string? EndReason { get; set; }
     public DateTimeOffset TurnDeadlineUtc { get; set; }
     public int TurnSeconds { get; set; } = 45;
+    [JsonIgnore]
+    public DateTimeOffset TurnStartsUtc => TurnDeadlineUtc.AddSeconds(-TurnSeconds);
     public int PendingDrawCount { get; set; }
     public bool MustPlayAfterPenalty { get; set; }
     public bool HasDrawnThisTurn { get; set; }
@@ -156,7 +159,7 @@ public sealed class UnoGame
         DateTimeOffset? now = null,
         Random? random = null)
     {
-        var turnError = ValidateTurn(playerId);
+        var turnError = ValidateTurn(playerId, now);
         if (turnError is not null)
         {
             return turnError;
@@ -208,10 +211,12 @@ public sealed class UnoGame
         }
 
         UnoChallengeTargetPlayerIds.RemoveAll(candidate => candidate == player.PlayerId);
+        var announcedUno = false;
         if (player.Hand.Count == 1)
         {
             if (declareUno)
             {
+                announcedUno = true;
                 events.Add("uno_declared");
             }
             else
@@ -268,7 +273,7 @@ public sealed class UnoGame
                 break;
         }
 
-        CompleteTurn(now);
+        CompleteTurn(now, announcedUno ? UnoAnnouncementMilliseconds : 0);
         return new GameActionResult(true, Events: events);
     }
 
@@ -422,7 +427,7 @@ public sealed class UnoGame
         Random? random = null,
         bool timedOut = false)
     {
-        var turnError = ValidateTurn(playerId);
+        var turnError = ValidateTurn(playerId, now);
         if (turnError is not null)
         {
             return turnError;
@@ -495,7 +500,7 @@ public sealed class UnoGame
 
     public GameActionResult PassAfterDraw(string playerId, DateTimeOffset? now = null)
     {
-        var turnError = ValidateTurn(playerId);
+        var turnError = ValidateTurn(playerId, now);
         if (turnError is not null)
         {
             return turnError;
@@ -522,16 +527,21 @@ public sealed class UnoGame
         return DrawCard(CurrentPlayerId, now, random, timedOut: true);
     }
 
-    private GameActionResult? ValidateTurn(string playerId)
+    private GameActionResult? ValidateTurn(string playerId, DateTimeOffset? now = null)
     {
         if (Status != MatchStatus.Playing)
         {
             return GameActionResult.Fail("match_finished", "This match has already finished.");
         }
 
-        return CurrentPlayerId == playerId
-            ? null
-            : GameActionResult.Fail("not_your_turn", "It is not your turn.");
+        if (CurrentPlayerId != playerId)
+        {
+            return GameActionResult.Fail("not_your_turn", "It is not your turn.");
+        }
+
+        return (now ?? DateTimeOffset.UtcNow) < TurnStartsUtc
+            ? GameActionResult.Fail("turn_not_started", "The next turn starts after the UNO announcement.")
+            : null;
     }
 
     private void DrawCards(UnoPlayer player, int count, Random random)
@@ -594,11 +604,13 @@ public sealed class UnoGame
         TurnSequence++;
     }
 
-    private void CompleteTurn(DateTimeOffset? now)
+    private void CompleteTurn(DateTimeOffset? now, int startDelayMilliseconds = 0)
     {
         UnoChallengeTargetPlayerIds.RemoveAll(playerId => playerId == CurrentPlayerId);
         Version++;
-        TurnDeadlineUtc = (now ?? DateTimeOffset.UtcNow).AddSeconds(TurnSeconds);
+        TurnDeadlineUtc = (now ?? DateTimeOffset.UtcNow)
+            .AddMilliseconds(startDelayMilliseconds)
+            .AddSeconds(TurnSeconds);
     }
 
     private static void Shuffle<T>(IList<T> items, Random random)

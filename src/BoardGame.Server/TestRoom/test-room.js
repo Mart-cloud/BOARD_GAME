@@ -8,6 +8,7 @@
     notify: null,
     describeEvent: null,
     previewDirectionChange: null,
+    previewUnoDeclaration: null,
     followTurn: true,
     globalMessages: [],
     playerMessages: {}
@@ -109,6 +110,9 @@
         hasDrawnThisTurn: state.hasDrawnThisTurn,
         playableCardIds: viewer.playerId === state.currentPlayerId ? state.playableCardIds : [],
         unoChallengeTargetPlayerIds: state.unoChallengeTargetPlayerIds,
+        unoAnnouncementMilliseconds: state.unoAnnouncementMilliseconds,
+        turnSeconds: state.turnSeconds,
+        turnStartsUtc: state.turnStartsUtc,
         turnDeadlineUtc: state.turnDeadlineUtc,
         winnerId: state.winnerId,
         endReason: state.endReason,
@@ -341,6 +345,7 @@
           <button id="testNormalCountdown" type="button">预览普通呼吸</button>
           <button id="testCriticalCountdown" class="test-danger" type="button">预览最后 3 秒</button>
           <button id="testReversePreview" type="button">预览反转动画</button>
+          <button id="testUnoPreview" type="button">预览喊 UNO</button>
         </div>
       </section>
       <section>
@@ -416,6 +421,8 @@
     document.querySelector('#testNormalCountdown').addEventListener('click', () => previewCountdown(30));
     document.querySelector('#testCriticalCountdown').addEventListener('click', () => previewCountdown(3));
     document.querySelector('#testReversePreview').addEventListener('click', () => controller.previewDirectionChange?.());
+    document.querySelector('#testUnoPreview').addEventListener('click', () =>
+      controller.previewUnoDeclaration?.(controller.state.currentPlayerId));
     document.querySelector('#testClearCurrentMessages').addEventListener('click', () => {
       controller.playerMessages[controller.viewerPlayerId] = [];
       renderMessageLogs();
@@ -488,6 +495,7 @@
       controller.notify = callbacks.notify;
       controller.describeEvent = callbacks.describeEvent;
       controller.previewDirectionChange = callbacks.previewDirectionChange;
+      controller.previewUnoDeclaration = callbacks.previewUnoDeclaration;
       document.body.classList.add('test-force-motion');
       createController();
       await request('state', null, false);

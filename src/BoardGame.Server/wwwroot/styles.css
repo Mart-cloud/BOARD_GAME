@@ -309,6 +309,7 @@ input {
 .timer { width: 44px; height: 44px; border-radius: 50%; background: #16191e; border: 2px solid var(--table-color); display: grid; place-content: center; text-align: center; line-height: 1; }
 .timer span { font-weight: 900; }
 .timer small { font-size: 8px; color: var(--muted); margin-top: 2px; }
+.timer.is-paused { border-style: dashed; box-shadow: 0 0 0 4px rgb(255 255 255 / 8%); }
 .timer.is-critical { border-color: #ff6268; color: #fff; animation: timer-critical-pulse .78s ease-in-out infinite; }
 @keyframes timer-critical-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgb(255 71 80 / 12%); }
@@ -448,6 +449,102 @@ input {
   24%, 68% { opacity: 1; }
   72% { transform: translate(-50%, -50%) scale(1) rotate(8deg); }
   100% { opacity: 0; transform: translate(-50%, -50%) scale(1.4) rotate(28deg); }
+}
+.uno-comic-effect { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
+.uno-comic-origin {
+  position: absolute;
+  left: var(--uno-origin-x);
+  top: var(--uno-origin-y);
+  width: 28px;
+  aspect-ratio: 1;
+  border: 5px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 5px #15171c, 0 0 0 10px #f7cc32;
+  transform: translate(-50%, -50%);
+  animation: uno-comic-origin 880ms cubic-bezier(.2,.8,.2,1) var(--uno-effect-delay, 0ms) both;
+}
+.uno-comic-rays { position: absolute; left: 50%; top: 42%; width: 1px; height: 1px; }
+.uno-comic-rays i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: clamp(58px, 9vw, 118px);
+  height: 9px;
+  background: #fff3a6;
+  clip-path: polygon(0 26%, 100% 0, 100% 100%, 0 74%);
+  transform-origin: 0 50%;
+  opacity: 0;
+  animation: uno-comic-ray 1180ms cubic-bezier(.16,.8,.2,1) calc(var(--uno-effect-delay, 0ms) + var(--uno-ray-delay, 0ms) + 280ms) both;
+}
+.uno-comic-burst {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: clamp(210px, 34vw, 360px);
+  aspect-ratio: 1.55;
+  padding: 8px;
+  background: #111318;
+  clip-path: polygon(2% 45%, 14% 35%, 7% 16%, 27% 22%, 38% 3%, 49% 17%, 66% 2%, 71% 22%, 96% 15%, 87% 39%, 100% 50%, 87% 61%, 96% 87%, 72% 78%, 63% 99%, 49% 83%, 34% 98%, 29% 77%, 5% 87%, 14% 62%);
+  filter: drop-shadow(8px 11px 0 rgb(0 0 0 / 42%));
+  animation: uno-comic-burst var(--uno-effect-duration, 2304ms) cubic-bezier(.16,.8,.2,1) var(--uno-effect-delay, 0ms) both;
+}
+.uno-comic-burst-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  background-color: #f5ca32;
+  background-image: radial-gradient(circle, rgb(128 34 40 / 26%) 0 2px, transparent 2.4px);
+  background-size: 13px 13px;
+  clip-path: inherit;
+}
+.uno-comic-burst-inner::before {
+  content: "";
+  position: absolute;
+  inset: 12% 11%;
+  background: #f9efce;
+  clip-path: polygon(0 45%, 10% 20%, 28% 25%, 42% 0, 56% 21%, 80% 5%, 78% 32%, 100% 47%, 82% 65%, 88% 94%, 59% 78%, 43% 100%, 31% 74%, 5% 84%, 13% 59%);
+}
+.uno-comic-burst small,
+.uno-comic-burst strong { position: relative; z-index: 1; letter-spacing: 0; }
+.uno-comic-burst small {
+  margin-bottom: -5px;
+  padding: 3px 10px;
+  border: 2px solid #111318;
+  background: #e84d52;
+  color: #fff;
+  font-size: clamp(11px, 1.6vw, 16px);
+  font-weight: 900;
+  transform: rotate(3deg);
+}
+.uno-comic-burst strong {
+  color: #e6434a;
+  font-family: Impact, "Arial Black", sans-serif;
+  font-size: clamp(64px, 11vw, 122px);
+  line-height: .92;
+  -webkit-text-stroke: 3px #111318;
+  paint-order: stroke fill;
+  text-shadow: 4px 4px 0 #fff, 8px 8px 0 #111318;
+  transform: rotate(-7deg) skewX(-5deg);
+}
+@keyframes uno-comic-origin {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.15); }
+  28% { opacity: 1; transform: translate(-50%, -50%) scale(1.12); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(3.3); }
+}
+@keyframes uno-comic-ray {
+  0% { opacity: 0; transform: rotate(var(--uno-ray-angle)) translateX(68px) scaleX(.15); }
+  28%, 62% { opacity: .92; }
+  100% { opacity: 0; transform: rotate(var(--uno-ray-angle)) translateX(clamp(155px, 25vw, 280px)) scaleX(1); }
+}
+@keyframes uno-comic-burst {
+  0% { opacity: 0; transform: translate(calc(-50% + var(--uno-from-x)), calc(-50% + var(--uno-from-y))) scale(.08) rotate(-19deg); }
+  24% { opacity: 1; transform: translate(-50%, -50%) scale(1.16) rotate(4deg); }
+  38% { transform: translate(-50%, -50%) scale(.96) rotate(-3deg); }
+  52%, 78% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.18) rotate(5deg); }
 }
 .played-card-flight { position: fixed !important; left: 0; top: 0; z-index: 1002 !important; margin: 0 !important; pointer-events: none; will-change: transform; box-shadow: 0 0 0 3px #fff7c2, 0 0 35px rgb(242 200 75 / 72%), 0 25px 45px rgb(0 0 0 / 55%) !important; }
 .shuffle-card { position: fixed; left: 0; top: 0; z-index: 1001; width: 70px; aspect-ratio: 5 / 7; border: 5px solid #f5f2e9; border-radius: 7px; background: #171a20; box-shadow: 0 10px 22px rgb(0 0 0 / 40%); pointer-events: none; will-change: transform, opacity; }
@@ -694,6 +791,8 @@ input {
   .opponents.is-crowded .opponent.is-challengeable { padding-right: 4px; }
   .opponents.is-crowded .opponent.is-challengeable > div { display: none; }
   .opponents.is-crowded .opponent.is-challengeable .challenge-button { position: static; min-width: 42px; margin-left: auto; }
+  .uno-comic-burst { width: min(270px, 82vw); }
+  .uno-comic-burst strong { font-size: clamp(66px, 23vw, 92px); -webkit-text-stroke-width: 2px; text-shadow: 3px 3px 0 #fff, 6px 6px 0 #111318; }
   .game-meta { top: 54px; right: 12px; }
   .game-settings-button { top: 10px; right: 10px; width: 36px; height: 36px; }
   .center-piles { margin-bottom: 0; }
