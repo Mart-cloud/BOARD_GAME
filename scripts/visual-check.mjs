@@ -251,7 +251,18 @@ try {
   }
   await currentPage.screenshot({ path: path.join(output, 'card-return-desktop.png') });
 
-  await currentPage.locator('#drawPile').click();
+  await Promise.all([
+    currentPage.locator('.draw-count-effect').waitFor({ state: 'visible' }),
+    currentPage.locator('#drawPile').click()
+  ]);
+  const liveDrawEffect = await currentPage.evaluate(() => ({
+    label: document.querySelector('.draw-count-effect')?.textContent.trim() || '',
+    flightCount: document.querySelectorAll('.draw-card-flight').length
+  }));
+  if (!liveDrawEffect.label.includes('+1') || liveDrawEffect.flightCount !== 1) {
+    throw new Error(`Live normal draw effect is invalid: ${JSON.stringify(liveDrawEffect)}`);
+  }
+  await currentPage.screenshot({ path: path.join(output, 'draw-normal-live-desktop.png') });
   await currentPage.locator('#passTurnButton').waitFor({ state: 'visible' });
   if (!(await currentPage.locator('#drawPile').isDisabled())) throw new Error('Draw pile stayed active after drawing.');
 
@@ -326,7 +337,7 @@ try {
     throw new Error(`Ring overlap detected: ${JSON.stringify({ waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps })}`);
   }
 
-  console.log(JSON.stringify({ waitingCopy, gameCopy, socialMenuDesktop, socialMenuMobile, waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps, screenshots: output }, null, 2));
+  console.log(JSON.stringify({ waitingCopy, gameCopy, socialMenuDesktop, socialMenuMobile, liveDrawEffect, waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps, screenshots: output }, null, 2));
   await Promise.all(contexts.map(context => context.close()));
 } finally {
   if (browser) await browser.close();

@@ -6,6 +6,9 @@ var tests = new (string Name, Action Run)[]
     ("game deals seven cards and opens with a number", GameDealsCorrectly),
     ("ten-player game deals safely", TenPlayerGameDealsSafely),
     ("empty draw pile is rebuilt immediately from discarded cards", DrawPileRebuildsImmediately),
+    ("a twelve-card penalty crosses the draw-pile boundary without changing the deck", PenaltyDrawCrossesPileBoundary),
+    ("an insufficient deck draws only real cards without duplication", InsufficientDeckDrawsOnlyAvailableCards),
+    ("an entirely exhausted deck passes safely", ExhaustedDeckPassesSafely),
     ("non-current player cannot act", NonCurrentPlayerCannotAct),
     ("normal draw allows any playable card in hand", NormalDrawAllowsAnyPlayableCard),
     ("a turn waits for play or pass after an unplayable draw", UnplayableDrawWaitsForPass),
@@ -102,6 +105,73 @@ static void DrawPileRebuildsImmediately()
     Equal(2, game.DrawPile.Count);
     Equal(1, game.DiscardPile.Count);
     Equal("top", game.TopCard.Id);
+}
+
+static void PenaltyDrawCrossesPileBoundary()
+{
+    var game = ControlledGame();
+    var player = game.Players[game.CurrentPlayerIndex];
+    game.DrawPile = Enumerable.Range(1, 4)
+        .Select(index => new UnoCard($"draw-{index}", CardKind.Number, CardColor.Blue, index))
+        .ToList();
+    game.DiscardPile = Enumerable.Range(1, 8)
+        .Select(index => new UnoCard($"discard-{index}", CardKind.Number, CardColor.Green, index))
+        .Append(new UnoCard("top", CardKind.Number, CardColor.Red, 5))
+        .ToList();
+    game.PendingDrawCount = 12;
+    var beforeHandCount = player.Hand.Count;
+    var beforeIds = AllCardIds(game).Order().ToList();
+
+    var result = game.DrawCard(player.PlayerId, random: new Random(41));
+
+    True(result.Success);
+    Equal(beforeHandCount + 12, player.Hand.Count);
+    Equal(0, game.DrawPile.Count);
+    Equal(1, game.DiscardPile.Count);
+    Equal("top", game.TopCard.Id);
+    Equal(1L, game.ShuffleCount);
+    Equal(0, game.PendingDrawCount);
+    True(game.MustPlayAfterPenalty);
+    EqualCardCollections(beforeIds, AllCardIds(game));
+}
+
+static void InsufficientDeckDrawsOnlyAvailableCards()
+{
+    var game = NewGame(10, 23);
+    var player = game.Players[game.CurrentPlayerIndex];
+    var availableCardCount = game.DrawPile.Count;
+    game.PendingDrawCount = availableCardCount + 3;
+    var beforeHandCount = player.Hand.Count;
+    var beforeIds = AllCardIds(game).Order().ToList();
+
+    var result = game.DrawCard(player.PlayerId, random: new Random(42));
+
+    True(result.Success);
+    True(result.Events!.Contains("draw_pile_exhausted"));
+    Equal(beforeHandCount + availableCardCount, player.Hand.Count);
+    Equal(0, game.DrawPile.Count);
+    Equal(1, game.DiscardPile.Count);
+    Equal(0, game.PendingDrawCount);
+    True(game.MustPlayAfterPenalty);
+    Equal(108, AllCardIds(game).Count);
+    EqualCardCollections(beforeIds, AllCardIds(game));
+}
+
+static void ExhaustedDeckPassesSafely()
+{
+    var game = ControlledGame();
+    game.DrawPile.Clear();
+    game.DiscardPile = [new UnoCard("top", CardKind.Number, CardColor.Red, 5)];
+    var currentPlayerId = game.CurrentPlayerId;
+    var beforeIds = AllCardIds(game).Order().ToList();
+
+    var result = game.DrawCard(currentPlayerId, random: new Random(43));
+
+    True(result.Success);
+    True(result.Events!.Contains("draw_pile_exhausted"));
+    Equal("player-2", game.CurrentPlayerId);
+    False(game.HasDrawnThisTurn);
+    EqualCardCollections(beforeIds, AllCardIds(game));
 }
 
 static void NonCurrentPlayerCannotAct()
@@ -675,9 +745,11 @@ static void AutomatedMatchFinishes()
     var random = new Random(99);
     var actions = 0;
     var now = game.TurnStartsUtc;
+    var expectedCardIds = UnoDeck.Create().Select(card => card.Id).Order().ToList();
 
     while (game.Status == MatchStatus.Playing && actions++ < 20_000)
     {
+        EqualCardCollections(expectedCardIds, AllCardIds(game));
         if (now < game.TurnStartsUtc) now = game.TurnStartsUtc;
         var player = game.Players[game.CurrentPlayerIndex];
         if (game.HasDrawnThisTurn)
@@ -712,6 +784,22 @@ static void AutomatedMatchFinishes()
 
     Equal(MatchStatus.Finished, game.Status);
     True(game.WinnerId is not null);
+    EqualCardCollections(expectedCardIds, AllCardIds(game));
+}
+
+static List<string> AllCardIds(UnoGame game) =>
+    game.DrawPile.Select(card => card.Id)
+        .Concat(game.DiscardPile.Select(card => card.Id))
+        .Concat(game.Players.SelectMany(player => player.Hand).Select(card => card.Id))
+        .ToList();
+
+static void EqualCardCollections(IEnumerable<string> expected, IEnumerable<string> actual)
+{
+    var expectedIds = expected.Order().ToList();
+    var actualIds = actual.Order().ToList();
+    Equal(expectedIds.Count, actualIds.Count);
+    Equal(actualIds.Count, actualIds.Distinct().Count());
+    True(expectedIds.SequenceEqual(actualIds));
 }
 
 static void True(bool value)

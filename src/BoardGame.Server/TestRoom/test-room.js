@@ -9,6 +9,8 @@
     describeEvent: null,
     previewDirectionChange: null,
     previewUnoDeclaration: null,
+    previewCardDraw: null,
+    previewSplitCardDraw: null,
     followTurn: true,
     globalMessages: [],
     playerMessages: {}
@@ -171,6 +173,7 @@
     playerOptions(document.querySelector('#testViewerPlayer'), controller.viewerPlayerId);
     playerOptions(document.querySelector('#testTargetPlayer'));
     playerOptions(document.querySelector('#testTurnPlayer'), controller.state.currentPlayerId);
+    playerOptions(document.querySelector('#testDrawEffectPlayer'), controller.state.currentPlayerId);
     document.querySelector('#testFollowTurn').checked = controller.followTurn;
 
     const targetId = document.querySelector('#testTargetPlayer').value;
@@ -347,6 +350,17 @@
           <button id="testReversePreview" type="button">预览反转动画</button>
           <button id="testUnoPreview" type="button">预览喊 UNO</button>
         </div>
+        <label><span>摸牌特效玩家</span><select id="testDrawEffectPlayer"></select></label>
+        <label><span>获得牌数</span><input id="testDrawEffectCount" type="number" min="1" max="40" value="4"></label>
+        <div class="test-command-grid">
+          <button id="testDrawPreview" type="button">预览普通摸牌</button>
+          <button id="testPenaltyDrawPreview" class="test-danger" type="button">预览罚牌</button>
+        </div>
+        <div class="test-grid">
+          <label><span>洗牌前摸牌</span><input id="testBeforeShuffleDrawCount" type="number" min="0" max="40" value="4"></label>
+          <label><span>洗牌后摸牌</span><input id="testAfterShuffleDrawCount" type="number" min="0" max="40" value="8"></label>
+        </div>
+        <button id="testSplitDrawPreview" class="test-danger" type="button">预览分段罚牌与洗牌</button>
       </section>
       <section>
         <div class="test-section-title"><strong id="testCurrentMessagesTitle">当前玩家收到的消息</strong><button id="testClearCurrentMessages" class="test-inline-button" type="button">清空</button></div>
@@ -423,6 +437,18 @@
     document.querySelector('#testReversePreview').addEventListener('click', () => controller.previewDirectionChange?.());
     document.querySelector('#testUnoPreview').addEventListener('click', () =>
       controller.previewUnoDeclaration?.(controller.state.currentPlayerId));
+    const previewCardDraw = isPenalty => controller.previewCardDraw?.(
+      document.querySelector('#testDrawEffectPlayer').value,
+      Math.max(1, Math.min(40, Number(document.querySelector('#testDrawEffectCount').value) || 1)),
+      isPenalty);
+    document.querySelector('#testDrawPreview').addEventListener('click', () => previewCardDraw(false));
+    document.querySelector('#testPenaltyDrawPreview').addEventListener('click', () => previewCardDraw(true));
+    document.querySelector('#testSplitDrawPreview').addEventListener('click', () =>
+      controller.previewSplitCardDraw?.(
+        document.querySelector('#testDrawEffectPlayer').value,
+        Math.max(0, Math.min(40, Number(document.querySelector('#testBeforeShuffleDrawCount').value) || 0)),
+        Math.max(0, Math.min(40, Number(document.querySelector('#testAfterShuffleDrawCount').value) || 0)),
+        true));
     document.querySelector('#testClearCurrentMessages').addEventListener('click', () => {
       controller.playerMessages[controller.viewerPlayerId] = [];
       renderMessageLogs();
@@ -496,6 +522,8 @@
       controller.describeEvent = callbacks.describeEvent;
       controller.previewDirectionChange = callbacks.previewDirectionChange;
       controller.previewUnoDeclaration = callbacks.previewUnoDeclaration;
+      controller.previewCardDraw = callbacks.previewCardDraw;
+      controller.previewSplitCardDraw = callbacks.previewSplitCardDraw;
       document.body.classList.add('test-force-motion');
       createController();
       await request('state', null, false);

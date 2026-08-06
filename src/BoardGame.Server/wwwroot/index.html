@@ -130,6 +130,10 @@
           <div id="opponents" class="opponents"></div>
 
           <div class="center-piles">
+            <div id="pendingDrawIndicator" class="pending-draw-indicator" role="status" aria-live="polite" aria-atomic="true" hidden>
+              <span>累计罚牌</span>
+              <strong id="pendingDrawValue">+0</strong>
+            </div>
             <button id="drawPile" class="card pile-card" type="button" title="摸一张牌">
               <span class="card-back-mark">BG</span>
               <small id="drawCount">0</small>

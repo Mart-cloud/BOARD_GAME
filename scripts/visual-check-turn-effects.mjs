@@ -53,6 +53,45 @@ try {
   if (new Set(Object.values(tableColors)).size !== 4) {
     throw new Error(`Table colors are not distinct: ${JSON.stringify(tableColors)}`);
   }
+
+  await page.evaluate(() => {
+    const room = eval('appState.room');
+    room.game.pendingDrawCount = 2;
+    renderGame(room);
+  });
+  const penaltyIndicatorStarted = await page.evaluate(() => ({
+    hidden: document.querySelector('#pendingDrawIndicator').hidden,
+    text: document.querySelector('#pendingDrawIndicator').textContent.replace(/\s+/g, ''),
+    drawPileCount: document.querySelector('#drawCount').textContent,
+    animation: getComputedStyle(document.querySelector('#pendingDrawIndicator')).animationName
+  }));
+  if (penaltyIndicatorStarted.hidden || !penaltyIndicatorStarted.text.includes('累计罚牌+2') ||
+      penaltyIndicatorStarted.drawPileCount.startsWith('+') || penaltyIndicatorStarted.animation !== 'pending-draw-update') {
+    throw new Error(`Penalty indicator did not open publicly: ${JSON.stringify(penaltyIndicatorStarted)}`);
+  }
+  await page.evaluate(() => {
+    const room = eval('appState.room');
+    room.game.pendingDrawCount = 6;
+    renderGame(room);
+  });
+  const penaltyIndicatorStacked = await page.evaluate(() => ({
+    hidden: document.querySelector('#pendingDrawIndicator').hidden,
+    text: document.querySelector('#pendingDrawIndicator').textContent.replace(/\s+/g, ''),
+    animation: getComputedStyle(document.querySelector('#pendingDrawIndicator')).animationName
+  }));
+  if (penaltyIndicatorStacked.hidden || !penaltyIndicatorStacked.text.includes('累计罚牌+6') ||
+      penaltyIndicatorStacked.animation !== 'pending-draw-update') {
+    throw new Error(`Penalty indicator did not update after stacking: ${JSON.stringify(penaltyIndicatorStacked)}`);
+  }
+  await page.screenshot({ path: path.join(output, 'pending-draw-public-desktop.png') });
+  await page.evaluate(() => {
+    const room = eval('appState.room');
+    room.game.pendingDrawCount = 0;
+    renderGame(room);
+  });
+  if (!(await page.locator('#pendingDrawIndicator').isHidden())) {
+    throw new Error('Penalty indicator remained visible after the penalty was settled.');
+  }
   await page.locator('#testNormalCountdown').click();
   await page.waitForTimeout(120);
 
@@ -210,6 +249,120 @@ try {
     throw new Error(`Next turn did not start independently after UNO: ${JSON.stringify(turnAfterUno)}`);
   }
 
+  await page.waitForFunction(() =>
+    !document.querySelector('.uno-comic-effect') &&
+    !document.querySelector('#turnAnnouncement')?.classList.contains('is-visible'));
+
+  await page.locator('#testDrawEffectCount').fill('6');
+  await page.locator('#testPenaltyDrawPreview').click();
+  await page.waitForTimeout(160);
+  const drawPenalty = await page.evaluate(() => ({
+    flightCount: document.querySelectorAll('.draw-card-flight.is-penalty').length,
+    label: document.querySelector('.draw-count-effect.is-penalty')?.textContent.trim() || '',
+    labelAnimation: document.querySelector('.draw-count-effect.is-penalty')
+      ? getComputedStyle(document.querySelector('.draw-count-effect.is-penalty')).animationName
+      : ''
+  }));
+  if (drawPenalty.flightCount !== 6 || !drawPenalty.label.includes('+6') ||
+      drawPenalty.labelAnimation !== 'draw-count-pop') {
+    throw new Error(`Penalty draw preview is invalid: ${JSON.stringify(drawPenalty)}`);
+  }
+  await page.screenshot({ path: path.join(output, 'draw-penalty-six-desktop.png') });
+  await page.waitForTimeout(1180);
+
+  await page.locator('#testDrawEffectCount').fill('1');
+  await page.locator('#testDrawPreview').click();
+  await page.waitForTimeout(140);
+  const drawNormal = await page.evaluate(() => ({
+    flightCount: document.querySelectorAll('.draw-card-flight:not(.is-penalty)').length,
+    label: document.querySelector('.draw-count-effect:not(.is-penalty)')?.textContent.trim() || ''
+  }));
+  if (drawNormal.flightCount !== 1 || !drawNormal.label.includes('+1')) {
+    throw new Error(`Normal draw preview is invalid: ${JSON.stringify(drawNormal)}`);
+  }
+  await page.screenshot({ path: path.join(output, 'draw-normal-one-desktop.png') });
+  await page.waitForFunction(() => !document.querySelector('.draw-count-effect'));
+
+  await page.locator('#testBeforeShuffleDrawCount').fill('4');
+  await page.locator('#testAfterShuffleDrawCount').fill('8');
+  const splitDrawPlan = await page.evaluate(() => eval('createCardGainSequencePlan')(12, 4, true));
+  if (!splitDrawPlan.includesShuffle || splitDrawPlan.beforeShuffleCount !== 4 || splitDrawPlan.afterShuffleCount !== 8) {
+    throw new Error(`Automatic split draw plan is invalid: ${JSON.stringify(splitDrawPlan)}`);
+  }
+  await page.locator('#testSplitDrawPreview').click();
+  await page.waitForTimeout(160);
+  const splitDrawBefore = await page.evaluate(() => ({
+    flightCount: document.querySelectorAll('.draw-card-flight.is-penalty').length,
+    label: document.querySelector('.draw-count-effect.is-penalty')?.textContent.trim() || '',
+    shuffleVisible: Boolean(document.querySelector('.shuffle-banner'))
+  }));
+  if (splitDrawBefore.flightCount !== 4 || !splitDrawBefore.label.includes('+4') || splitDrawBefore.shuffleVisible) {
+    throw new Error(`Pre-shuffle draw stage is invalid: ${JSON.stringify(splitDrawBefore)}`);
+  }
+  await page.screenshot({ path: path.join(output, 'draw-split-before-shuffle-desktop.png') });
+
+  await page.locator('.shuffle-banner').waitFor({ state: 'visible', timeout: 3000 });
+  const splitDrawShuffle = await page.evaluate(() => ({
+    banner: document.querySelector('.shuffle-banner')?.textContent.trim() || '',
+    shuffleCards: document.querySelectorAll('.shuffle-card').length,
+    drawLabels: document.querySelectorAll('.draw-count-effect').length
+  }));
+  if (!splitDrawShuffle.banner || splitDrawShuffle.shuffleCards !== 7 || splitDrawShuffle.drawLabels !== 0) {
+    throw new Error(`Shuffle stage is invalid: ${JSON.stringify(splitDrawShuffle)}`);
+  }
+  await page.screenshot({ path: path.join(output, 'draw-split-shuffle-desktop.png') });
+
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.draw-count-effect.is-penalty')]
+      .some(element => element.textContent.includes('+8')), null, { timeout: 4000 });
+  const splitDrawAfter = await page.evaluate(() => ({
+    flightCount: document.querySelectorAll('.draw-card-flight.is-penalty').length,
+    label: document.querySelector('.draw-count-effect.is-penalty')?.textContent.trim() || '',
+    shuffleVisible: Boolean(document.querySelector('.shuffle-banner'))
+  }));
+  if (splitDrawAfter.flightCount !== 8 || !splitDrawAfter.label.includes('+8') || splitDrawAfter.shuffleVisible) {
+    throw new Error(`Post-shuffle draw stage is invalid: ${JSON.stringify(splitDrawAfter)}`);
+  }
+  await page.screenshot({ path: path.join(output, 'draw-split-after-shuffle-desktop.png') });
+  await page.waitForFunction(() => !document.querySelector('.draw-count-effect'));
+
+  const automaticSplitTarget = await page.evaluate(() => {
+    const current = structuredClone(eval('appState.room'));
+    const target = current.game.players.find(player => player.playerId !== current.myPlayerId)
+      || current.game.players[0];
+    const previous = structuredClone(current);
+    previous.game.drawPileCount = 4;
+    const next = structuredClone(previous);
+    next.game.shuffleCount = previous.game.shuffleCount + 1;
+    next.game.players.find(player => player.playerId === target.playerId).handCount += 12;
+    handleServerMessage({ type: 'room.snapshot', payload: previous, events: [] });
+    handleServerMessage({ type: 'room.snapshot', payload: next, events: ['draw_penalty_taken'] });
+    return target.playerId;
+  });
+  await page.waitForTimeout(160);
+  const automaticSplitBefore = await page.evaluate(playerId => ({
+    target: playerId,
+    label: document.querySelector('.draw-count-effect.is-penalty')?.textContent.trim() || '',
+    flightCount: document.querySelectorAll('.draw-card-flight.is-penalty').length,
+    shuffleVisible: Boolean(document.querySelector('.shuffle-banner'))
+  }), automaticSplitTarget);
+  if (!automaticSplitBefore.label.includes('+4') || automaticSplitBefore.flightCount !== 4 || automaticSplitBefore.shuffleVisible) {
+    throw new Error(`Automatic pre-shuffle stage is invalid: ${JSON.stringify(automaticSplitBefore)}`);
+  }
+  await page.locator('.shuffle-banner').waitFor({ state: 'visible', timeout: 3000 });
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.draw-count-effect.is-penalty')]
+      .some(element => element.textContent.includes('+8')), null, { timeout: 4000 });
+  const automaticSplitAfter = await page.evaluate(() => ({
+    label: document.querySelector('.draw-count-effect.is-penalty')?.textContent.trim() || '',
+    flightCount: document.querySelectorAll('.draw-card-flight.is-penalty').length,
+    shuffleVisible: Boolean(document.querySelector('.shuffle-banner'))
+  }));
+  if (!automaticSplitAfter.label.includes('+8') || automaticSplitAfter.flightCount !== 8 || automaticSplitAfter.shuffleVisible) {
+    throw new Error(`Automatic post-shuffle stage is invalid: ${JSON.stringify(automaticSplitAfter)}`);
+  }
+  await page.waitForFunction(() => !document.querySelector('.draw-count-effect'));
+
   await page.locator('#testConsoleClose').click();
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -231,7 +384,41 @@ try {
   }
   await page.evaluate(() => {
     const room = eval('appState.room');
-    animateUnoDeclaration(room, room.game.currentPlayerId);
+    room.game.pendingDrawCount = 12;
+    renderGame(room);
+  });
+  const penaltyIndicatorMobile = await page.evaluate(() => {
+    const indicator = document.querySelector('#pendingDrawIndicator').getBoundingClientRect();
+    const opponents = [...document.querySelectorAll('.opponent')].map(element => element.getBoundingClientRect());
+    const overlapArea = opponents.reduce((largest, opponent) => {
+      const width = Math.max(0, Math.min(indicator.right, opponent.right) - Math.max(indicator.left, opponent.left));
+      const height = Math.max(0, Math.min(indicator.bottom, opponent.bottom) - Math.max(indicator.top, opponent.top));
+      return Math.max(largest, width * height);
+    }, 0);
+    return {
+      text: document.querySelector('#pendingDrawIndicator').textContent.replace(/\s+/g, ''),
+      left: indicator.left,
+      right: indicator.right,
+      top: indicator.top,
+      bottom: indicator.bottom,
+      overlapArea,
+      viewportWidth: innerWidth,
+      viewportHeight: innerHeight
+    };
+  });
+  if (!penaltyIndicatorMobile.text.includes('累计罚牌+12') || penaltyIndicatorMobile.left < 0 ||
+      penaltyIndicatorMobile.right > penaltyIndicatorMobile.viewportWidth || penaltyIndicatorMobile.overlapArea > 0) {
+    throw new Error(`Mobile penalty indicator is invalid: ${JSON.stringify(penaltyIndicatorMobile)}`);
+  }
+  await page.screenshot({ path: path.join(output, 'pending-draw-public-mobile.png') });
+  await page.evaluate(() => {
+    const room = eval('appState.room');
+    room.game.pendingDrawCount = 0;
+    renderGame(room);
+  });
+  await page.evaluate(() => {
+    const room = eval('appState.room');
+    animateUnoDeclaration(room, room.game.currentPlayerId, false);
   });
   await page.waitForTimeout(260);
   const unoMobile = await page.locator('.uno-comic-burst').evaluate(element => {
@@ -250,7 +437,7 @@ try {
   await page.screenshot({ path: path.join(output, 'turn-indicators-mobile.png') });
   await page.screenshot({ path: path.join(output, 'uno-comic-mobile.png') });
 
-  console.log(JSON.stringify({ assets, consoleLayout, tableColors, normal, normalBreathe, critical, criticalBreathe, preview, reversed, unoDesktop, unoIntermission, turnAfterUno, mobile, unoMobile, screenshots: output }, null, 2));
+  console.log(JSON.stringify({ assets, consoleLayout, tableColors, penaltyIndicatorStarted, penaltyIndicatorStacked, normal, normalBreathe, critical, criticalBreathe, preview, reversed, unoDesktop, unoIntermission, turnAfterUno, drawPenalty, drawNormal, splitDrawPlan, splitDrawBefore, splitDrawShuffle, splitDrawAfter, automaticSplitBefore, automaticSplitAfter, mobile, penaltyIndicatorMobile, unoMobile, screenshots: output }, null, 2));
   await context.close();
 } finally {
   await browser.close();

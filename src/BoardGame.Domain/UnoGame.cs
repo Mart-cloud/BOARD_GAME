@@ -309,13 +309,16 @@ public sealed class UnoGame
 
         var rng = random ?? Random.Shared;
         var challengeSucceeded = target.Hand[0].Kind == CardKind.Number;
-        DrawOneCard(challengeSucceeded ? target : challenger, rng);
+        var penaltyCardDrawn = DrawOneCard(challengeSucceeded ? target : challenger, rng);
         UnoChallengeTargetPlayerIds.Clear();
         Version++;
 
-        return GameActionResult.Ok(challengeSucceeded
+        var challengeEvent = challengeSucceeded
             ? "uno_challenge_succeeded"
-            : "uno_challenge_failed");
+            : "uno_challenge_failed";
+        return penaltyCardDrawn
+            ? GameActionResult.Ok(challengeEvent)
+            : GameActionResult.Ok(challengeEvent, "draw_pile_exhausted");
     }
 
     public GameActionResult RequestEndMatch(string playerId, DateTimeOffset? now = null)
@@ -438,19 +441,27 @@ public sealed class UnoGame
 
         if (PendingDrawCount > 0)
         {
-            DrawCards(player, PendingDrawCount, rng);
+            var requestedDrawCount = PendingDrawCount;
+            var drawnCount = DrawCards(player, requestedDrawCount, rng);
             PendingDrawCount = 0;
+            var penaltyEvents = new List<string>();
 
             if (timedOut)
             {
                 AdvanceCurrentPlayer(1);
                 CompleteTurn(now);
-                return GameActionResult.Ok("turn_timed_out", "draw_penalty_taken");
+                penaltyEvents.Add("turn_timed_out");
+                penaltyEvents.Add("draw_penalty_taken");
+                if (drawnCount < requestedDrawCount) penaltyEvents.Add("draw_pile_exhausted");
+                return new GameActionResult(true, Events: penaltyEvents);
             }
 
             MustPlayAfterPenalty = true;
             CompleteTurn(now);
-            return GameActionResult.Ok("draw_penalty_taken", "post_penalty_play_available");
+            penaltyEvents.Add("draw_penalty_taken");
+            penaltyEvents.Add("post_penalty_play_available");
+            if (drawnCount < requestedDrawCount) penaltyEvents.Add("draw_pile_exhausted");
+            return new GameActionResult(true, Events: penaltyEvents);
         }
 
         if (timedOut)
@@ -458,10 +469,10 @@ public sealed class UnoGame
             var events = new List<string> { "turn_timed_out" };
             if (MustPlayAfterPenalty)
             {
-                DrawOneCard(player, rng);
+                var cardDrawn = DrawOneCard(player, rng);
                 MustPlayAfterPenalty = false;
                 events.Add("post_penalty_play_declined");
-                events.Add("card_drawn");
+                events.Add(cardDrawn ? "card_drawn" : "draw_pile_exhausted");
             }
             else if (HasDrawnThisTurn)
             {
@@ -470,8 +481,7 @@ public sealed class UnoGame
             }
             else
             {
-                DrawOneCard(player, rng);
-                events.Add("card_drawn");
+                events.Add(DrawOneCard(player, rng) ? "card_drawn" : "draw_pile_exhausted");
             }
 
             AdvanceCurrentPlayer(1);
@@ -491,7 +501,14 @@ public sealed class UnoGame
             drawEvents.Add("post_penalty_play_declined");
         }
 
-        DrawOneCard(player, rng);
+        if (!DrawOneCard(player, rng))
+        {
+            AdvanceCurrentPlayer(1);
+            CompleteTurn(now);
+            drawEvents.Add("draw_pile_exhausted");
+            return new GameActionResult(true, Events: drawEvents);
+        }
+
         HasDrawnThisTurn = true;
         drawEvents.Add("card_drawn");
         CompleteTurn(now);
@@ -544,18 +561,35 @@ public sealed class UnoGame
             : null;
     }
 
-    private void DrawCards(UnoPlayer player, int count, Random random)
+    private int DrawCards(UnoPlayer player, int count, Random random)
     {
-        for (var index = 0; index < count; index++)
+        var drawnCount = 0;
+        while (drawnCount < count && TryPopDrawCard(random, out var card))
         {
-            player.Hand.Add(PopDrawCard(random));
+            player.Hand.Add(card);
+            drawnCount++;
         }
+
+        return drawnCount;
     }
 
-    private void DrawOneCard(UnoPlayer player, Random random) =>
-        player.Hand.Add(PopDrawCard(random));
+    private bool DrawOneCard(UnoPlayer player, Random random)
+    {
+        if (!TryPopDrawCard(random, out var card)) return false;
+        player.Hand.Add(card);
+        return true;
+    }
 
     private UnoCard PopDrawCard(Random random)
+    {
+        return TryPopDrawCard(random, out var card)
+            ? card
+            : throw new InvalidOperationException("No cards remain to draw.");
+    }
+
+    private bool TryPopDrawCard(
+        Random random,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out UnoCard? card)
     {
         if (DrawPile.Count == 0)
         {
@@ -564,17 +598,18 @@ public sealed class UnoGame
 
         if (DrawPile.Count == 0)
         {
-            throw new InvalidOperationException("No cards remain to draw.");
+            card = null;
+            return false;
         }
 
         var index = DrawPile.Count - 1;
-        var card = DrawPile[index];
+        card = DrawPile[index];
         DrawPile.RemoveAt(index);
         if (DrawPile.Count == 0)
         {
             TryRebuildDrawPile(random);
         }
-        return card;
+        return true;
     }
 
     private bool TryRebuildDrawPile(Random random)

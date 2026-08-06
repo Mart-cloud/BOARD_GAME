@@ -18,6 +18,14 @@ const SOCIAL_INTERACTIONS = {
 };
 const UNO_SOUND_URL = '/assets/audio/uno.wav';
 const UNO_FALLBACK_DURATION_MS = 2304;
+const DRAW_SEQUENCE_GAP_MS = 90;
+const SHUFFLE_EFFECT_DURATION_MS = 950;
+const CARD_GAIN_EVENTS = new Set([
+  'card_drawn',
+  'draw_penalty_taken',
+  'uno_challenge_succeeded',
+  'uno_challenge_failed'
+]);
 
 const appState = {
   guest: null,
@@ -43,12 +51,14 @@ const appState = {
   animationMatchId: null,
   observedTopCard: null,
   observedShuffleCount: 0,
+  observedPendingDrawCount: 0,
   observedTurnSequence: 0,
   discardHistory: [],
   turnAnnouncementTimer: null,
   turnStartTimer: null,
   announcedTurnSequence: 0,
-  socialMenuTargetPlayerId: null
+  socialMenuTargetPlayerId: null,
+  deferShuffleAnimation: false
 };
 
 const views = {
@@ -72,6 +82,7 @@ const eventMessages = {
   draw_penalty_started: '罚牌累计开始。',
   draw_penalty_stacked: '罚牌数量继续累加。',
   draw_penalty_taken: '当前玩家已摸取累计罚牌。',
+  draw_pile_exhausted: '牌堆和可回收弃牌都已用完，本次只摸取实际可用的牌。',
   post_penalty_play_available: '罚牌已结算，可以出一张合法牌或继续普通摸牌。',
   post_penalty_card_played: '玩家摸完罚牌后打出了一张牌。',
   post_penalty_play_declined: '玩家放弃直接出牌，进入普通摸牌。',
@@ -393,11 +404,22 @@ function handleServerMessage(message) {
 
   if (message.type === 'room.snapshot') {
     cancelCardDrag();
+    const previousRoom = appState.room;
+    const events = message.events || [];
+    const cardGains = detectCardGains(previousRoom, message.payload, events);
+    const drawIncludedShuffle = Boolean(previousRoom?.game && message.payload.game) &&
+      previousRoom.game.matchId === message.payload.game.matchId &&
+      message.payload.game.shuffleCount > previousRoom.game.shuffleCount;
     appState.room = message.payload;
     const handIds = new Set(appState.room.game?.myHand.map(card => card.id) || []);
     if (!handIds.has(appState.selectedCardId)) appState.selectedCardId = null;
-    renderRoomState();
-    (message.events || []).forEach(eventName => {
+    appState.deferShuffleAnimation = drawIncludedShuffle && cardGains.length > 0;
+    try {
+      renderRoomState();
+    } finally {
+      appState.deferShuffleAnimation = false;
+    }
+    events.forEach(eventName => {
       const eventMessage = eventName === 'uno_declared'
         ? unoDeclarationMessage(appState.room)
         : eventMessages[eventName];
@@ -406,7 +428,16 @@ function handleServerMessage(message) {
       if (eventName === 'direction_reversed') animateDirectionChange();
       if (eventName === 'uno_declared') animateUnoDeclaration(appState.room);
     });
-    if ((message.events || []).includes('end_vote_started') &&
+    cardGains.forEach((gain, index) => {
+      window.setTimeout(
+        () => animateCardGainSequence(
+          message.payload,
+          gain,
+          previousRoom?.game?.drawPileCount ?? 0,
+          drawIncludedShuffle && index === 0),
+        index * 120);
+    });
+    if (events.includes('end_vote_started') &&
         appState.room?.game?.endVote &&
         !appState.room.game.endVote.approvedPlayerIds.includes(appState.room.myPlayerId) &&
         !document.querySelector('dialog[open]')) {
@@ -618,7 +649,8 @@ function renderGame(room) {
   $('#gameTable').dataset.activeColor = game.activeColor;
   $('#gameRoomCode').textContent = `房间 ${room.code}`;
   updateDirectionIndicator(game.direction);
-  $('#drawCount').textContent = game.pendingDrawCount > 0 ? `+${game.pendingDrawCount}` : game.drawPileCount;
+  $('#drawCount').textContent = game.drawPileCount;
+  renderPendingDrawIndicator(game.pendingDrawCount, matchChanged);
   $('#turnBadge').textContent = turnWaiting
     ? `${game.currentPlayerName} 即将开始`
     : isMyTurn ? '你的回合' : `${game.currentPlayerName} 的回合`;
@@ -665,7 +697,9 @@ function renderGame(room) {
     appState.announcedTurnSequence = game.turnSequence;
   }
   if (topCardChanged) animatePlayedCard(room);
-  if (shuffleChanged) window.setTimeout(animateShuffle, topCardChanged ? 260 : 0);
+  if (shuffleChanged && !appState.deferShuffleAnimation) {
+    window.setTimeout(animateShuffle, topCardChanged ? 260 : 0);
+  }
   appState.animationMatchId = game.matchId;
   appState.observedTopCard = game.topCard ? { ...game.topCard } : null;
   appState.observedShuffleCount = game.shuffleCount;
@@ -689,6 +723,21 @@ function renderGame(room) {
   } else if ($('#resultDialog').open) {
     $('#resultDialog').close();
   }
+}
+
+function renderPendingDrawIndicator(count, matchChanged) {
+  const indicator = $('#pendingDrawIndicator');
+  const value = $('#pendingDrawValue');
+  const changed = count > 0 && (matchChanged || count !== appState.observedPendingDrawCount);
+  indicator.hidden = count <= 0;
+  value.textContent = `+${count}`;
+  indicator.setAttribute('aria-label', count > 0 ? `当前累计罚牌 ${count} 张` : '当前没有累计罚牌');
+  indicator.classList.remove('is-updating');
+  if (changed) {
+    void indicator.offsetWidth;
+    indicator.classList.add('is-updating');
+  }
+  appState.observedPendingDrawCount = count;
 }
 
 function renderResultActions(room) {
@@ -995,6 +1044,148 @@ function animateUnoDeclaration(
     </div>`;
   effects.append(effect);
   window.setTimeout(() => effect.remove(), timing.remaining + 80);
+}
+
+function detectCardGains(previousRoom, nextRoom, events) {
+  if (!events.some(eventName => CARD_GAIN_EVENTS.has(eventName)) ||
+      !previousRoom?.game || !nextRoom?.game ||
+      previousRoom.game.matchId !== nextRoom.game.matchId) {
+    return [];
+  }
+
+  const previousCounts = new Map(
+    previousRoom.game.players.map(player => [player.playerId, player.handCount]));
+  const isPenalty = events.includes('draw_penalty_taken') ||
+    events.includes('uno_challenge_succeeded') ||
+    events.includes('uno_challenge_failed');
+  return nextRoom.game.players
+    .map(player => ({
+      playerId: player.playerId,
+      count: player.handCount - (previousCounts.get(player.playerId) ?? player.handCount),
+      isPenalty
+    }))
+    .filter(gain => gain.count > 0);
+}
+
+function animateCardDraw(room, playerId, count, isPenalty = false) {
+  const drawPile = $('#drawPile');
+  const target = $$('.opponent').find(element => element.dataset.playerId === playerId);
+  const targetAnchor = target?.querySelector('.opponent-avatar') || target;
+  if (!drawPile || !targetAnchor || count <= 0) return 0;
+
+  const sourceRect = drawPile.getBoundingClientRect();
+  const targetRect = targetAnchor.getBoundingClientRect();
+  const startX = sourceRect.left + sourceRect.width / 2;
+  const startY = sourceRect.top + sourceRect.height / 2;
+  const endX = targetRect.left + targetRect.width / 2;
+  const endY = targetRect.top + targetRect.height / 2;
+  const visibleCount = Math.min(Math.max(1, count), 12);
+  const interval = Math.max(36, Math.min(78, 520 / visibleCount));
+  const flightDuration = 610;
+  const totalDuration = flightDuration + (visibleCount - 1) * interval;
+  const effectDuration = Math.max(920, totalDuration + 280);
+  const cardWidth = Math.min(56, Math.max(40, sourceRect.width * .54));
+  const cardHeight = cardWidth * 1.4;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
+    !document.body.classList.contains('test-force-motion');
+
+  const popup = document.createElement('div');
+  popup.className = `draw-count-effect${isPenalty ? ' is-penalty' : ''}`;
+  popup.style.left = `${Math.max(62, Math.min(window.innerWidth - 62, endX))}px`;
+  popup.style.top = `${Math.max(94, Math.min(window.innerHeight - 72, targetRect.top - 7))}px`;
+  popup.style.setProperty('--draw-effect-duration', `${effectDuration - 20}ms`);
+  popup.innerHTML = `<small>${isPenalty ? '罚牌' : '摸牌'}</small><strong>+${count}</strong>`;
+  document.body.append(popup);
+
+  if (!reducedMotion) {
+    for (let index = 0; index < visibleCount; index += 1) {
+      const flight = document.createElement('div');
+      flight.className = `draw-card-flight${isPenalty ? ' is-penalty' : ''}`;
+      flight.style.width = `${cardWidth}px`;
+      document.body.append(flight);
+      const spread = (index - (visibleCount - 1) / 2) * Math.min(5, 32 / visibleCount);
+      const midX = (startX + endX) / 2 + spread * 2.5;
+      const midY = Math.min(startY, endY) - 72 - Math.min(index, 6) * 5;
+      const startRotation = -8 + index * 3;
+      const endRotation = spread * 1.8;
+      flight.animate([
+        {
+          transform: `translate3d(${startX - cardWidth / 2}px, ${startY - cardHeight / 2}px, 0) rotate(${startRotation}deg) scale(.72)`,
+          opacity: 0
+        },
+        {
+          transform: `translate3d(${midX - cardWidth / 2}px, ${midY - cardHeight / 2}px, 0) rotate(${-startRotation * .7}deg) scale(1.08)`,
+          opacity: 1,
+          offset: .5
+        },
+        {
+          transform: `translate3d(${endX - cardWidth / 2 + spread}px, ${endY - cardHeight / 2}px, 0) rotate(${endRotation}deg) scale(.42)`,
+          opacity: .12
+        }
+      ], {
+        duration: flightDuration,
+        delay: index * interval,
+        easing: 'cubic-bezier(.18,.72,.2,1)',
+        fill: 'both'
+      }).finished.finally(() => flight.remove());
+    }
+  }
+
+  window.setTimeout(() => {
+    target.classList.add('is-receiving-draw');
+    window.setTimeout(() => target.classList.remove('is-receiving-draw'), 620);
+  }, reducedMotion ? 80 : Math.max(120, totalDuration - 170));
+  window.setTimeout(() => popup.remove(), effectDuration);
+  return effectDuration;
+}
+
+function animateSplitCardDraw(
+  room,
+  playerId,
+  beforeShuffleCount,
+  afterShuffleCount,
+  isPenalty = false
+) {
+  let delay = 0;
+  if (beforeShuffleCount > 0) {
+    delay = animateCardDraw(room, playerId, beforeShuffleCount, isPenalty) + DRAW_SEQUENCE_GAP_MS;
+  }
+
+  window.setTimeout(animateShuffle, delay);
+  delay += SHUFFLE_EFFECT_DURATION_MS;
+  if (afterShuffleCount > 0) {
+    window.setTimeout(
+      () => animateCardDraw(room, playerId, afterShuffleCount, isPenalty),
+      delay);
+  }
+}
+
+function animateCardGainSequence(room, gain, drawPileCountBefore, includedShuffle) {
+  const plan = createCardGainSequencePlan(gain.count, drawPileCountBefore, includedShuffle);
+  if (!plan.includesShuffle) {
+    animateCardDraw(room, gain.playerId, gain.count, gain.isPenalty);
+    return;
+  }
+
+  animateSplitCardDraw(
+    room,
+    gain.playerId,
+    plan.beforeShuffleCount,
+    plan.afterShuffleCount,
+    gain.isPenalty);
+}
+
+function createCardGainSequencePlan(gainCount, drawPileCountBefore, includedShuffle) {
+  if (!includedShuffle) {
+    return { includesShuffle: false, beforeShuffleCount: gainCount, afterShuffleCount: 0 };
+  }
+
+  const beforeShuffleCount = Math.min(gainCount, Math.max(0, drawPileCountBefore));
+  return {
+    includesShuffle: true,
+    beforeShuffleCount,
+    afterShuffleCount: gainCount - beforeShuffleCount
+  };
 }
 
 function animatePlayedCard(room) {
@@ -1447,7 +1638,11 @@ async function bootstrap() {
       previewUnoDeclaration: playerId => {
         if (appState.volume <= 0) toast('当前游戏音量为 0%，请先在对局设置中调高音量。', true);
         animateUnoDeclaration(appState.room, playerId, false);
-      }
+      },
+      previewCardDraw: (playerId, count, isPenalty) =>
+        animateCardDraw(appState.room, playerId, count, isPenalty),
+      previewSplitCardDraw: (playerId, beforeCount, afterCount, isPenalty) =>
+        animateSplitCardDraw(appState.room, playerId, beforeCount, afterCount, isPenalty)
     });
     return;
   }
