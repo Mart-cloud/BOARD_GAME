@@ -91,6 +91,40 @@ public static class SocketProtocol
                 ? payloadElement
                 : default;
 
+            if (type == "game.socialInteraction")
+            {
+                var interactionResult = rooms.SendSocialInteraction(
+                    guest.PlayerId,
+                    GetString(payload, "targetPlayerId"),
+                    GetString(payload, "kind"));
+                if (!interactionResult.Success)
+                {
+                    await SendErrorAsync(
+                        hub,
+                        guest.PlayerId,
+                        requestId,
+                        interactionResult.ErrorCode!,
+                        interactionResult.Message!,
+                        cancellationToken);
+                    return;
+                }
+
+                await hub.SendAsync(guest.PlayerId, new
+                {
+                    type = "command.ack",
+                    requestId
+                }, cancellationToken);
+                await hub.BroadcastRoomMessageAsync(
+                    interactionResult.RoomCode!,
+                    new
+                    {
+                        type = "game.socialInteraction",
+                        payload = interactionResult.Interaction
+                    },
+                    cancellationToken);
+                return;
+            }
+
             ServiceResult? result = type switch
             {
                 "room.create" => rooms.CreateRoom(guest, GetInt(payload, "maxPlayers") ?? 4),

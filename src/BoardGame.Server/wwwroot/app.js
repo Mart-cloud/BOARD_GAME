@@ -11,6 +11,12 @@ const AVATARS = [
   ['elephant', '大象'], ['tiger', '老虎'], ['zebra', '斑马'], ['gorilla', '猩猩']
 ];
 
+const SOCIAL_INTERACTIONS = {
+  egg: { icon: '🥚' },
+  tomato: { icon: '🍅' },
+  rose: { icon: '🌹' }
+};
+
 const appState = {
   guest: null,
   socket: null,
@@ -32,7 +38,8 @@ const appState = {
   observedShuffleCount: 0,
   observedTurnSequence: 0,
   discardHistory: [],
-  turnAnnouncementTimer: null
+  turnAnnouncementTimer: null,
+  socialMenuTargetPlayerId: null
 };
 
 const views = {
@@ -144,7 +151,10 @@ function playGameSound(eventName) {
     end_vote_approved: [660, 0.08],
     end_vote_rejected: [210, 0.14],
     match_finished: [780, 0.2],
-    match_ended_by_vote: [360, 0.18]
+    match_ended_by_vote: [360, 0.18],
+    social_egg: [190, 0.12],
+    social_tomato: [150, 0.14],
+    social_rose: [720, 0.18]
   }[eventName];
   if (!profile) return;
   const context = getAudioContext();
@@ -289,6 +299,11 @@ function handleServerMessage(message) {
   if (message.type === 'connection.ready') {
     showView(appState.room ? (appState.room.status === 'waiting' ? 'room' : 'game') : 'home');
     send('state.sync');
+    return;
+  }
+
+  if (message.type === 'game.socialInteraction') {
+    showSocialInteraction(message.payload);
     return;
   }
 
@@ -628,6 +643,7 @@ function renderGameSettings(room) {
 function renderOpponents(room) {
   const game = room.game;
   const container = $('#opponents');
+  closeSocialMenu();
   container.replaceChildren();
   container.classList.toggle('is-crowded', game.players.length > 6);
   container.dataset.count = String(game.players.length);
@@ -637,9 +653,10 @@ function renderOpponents(room) {
   ordered.forEach((player, index) => {
     const isSelf = player.playerId === room.myPlayerId;
     const canChallenge = !isSelf && challengeTargets.has(player.playerId) && game.status === 'playing';
+    const canInteract = !isSelf && player.connected && game.status === 'playing';
     const relative = (index - myIndex + ordered.length) % ordered.length;
     const element = document.createElement('article');
-    element.className = `opponent ring-positioned${isSelf ? ' is-self' : ''}${player.isCurrent ? ' is-current' : ''}${canChallenge ? ' is-challengeable' : ''}${player.connected ? '' : ' is-offline'}`;
+    element.className = `opponent ring-positioned${isSelf ? ' is-self' : ''}${player.isCurrent ? ' is-current' : ''}${canChallenge ? ' is-challengeable' : ''}${canInteract ? ' is-social-available' : ''}${player.connected ? '' : ' is-offline'}`;
     element.dataset.playerId = player.playerId;
     setRingPosition(
       element,
@@ -649,9 +666,16 @@ function renderOpponents(room) {
       ordered.length > 6 ? 42 : 45,
       ordered.length > 6 ? 39 : 31,
       ordered.length > 6 ? 40 : 39);
+    const avatar = `<img class="opponent-avatar" src="${avatarUrl(player.avatarId)}" alt="${escapeHtml(player.name)}的头像">`;
     element.innerHTML = `
-      <img class="opponent-avatar" src="${avatarUrl(player.avatarId)}" alt="${escapeHtml(player.name)}的头像">
+      ${isSelf ? avatar : `<button class="opponent-avatar-button" type="button" title="与 ${escapeHtml(player.name)} 互动" aria-label="与 ${escapeHtml(player.name)} 互动"${canInteract ? '' : ' disabled'}>${avatar}</button>`}
       <div><strong>${escapeHtml(player.name)}${isSelf ? '（我）' : ''}</strong><small>${seatRelation(relative, ordered.length, game.direction)} · ${player.connected ? `${player.handCount} 张牌` : '暂时离线'}</small></div>`;
+    if (canInteract) {
+      element.querySelector('.opponent-avatar-button').addEventListener('click', event => {
+        event.stopPropagation();
+        openSocialMenu(player, event.currentTarget);
+      });
+    }
     if (canChallenge) {
       const challenge = document.createElement('button');
       challenge.className = 'challenge-button';
@@ -667,6 +691,94 @@ function renderOpponents(room) {
     container.append(element);
   });
   scheduleRingLayout(container);
+}
+
+function closeSocialMenu() {
+  const menu = $('#socialMenu');
+  if (!menu) return;
+  menu.hidden = true;
+  menu.removeAttribute('style');
+  menu.removeAttribute('data-target-player-id');
+  appState.socialMenuTargetPlayerId = null;
+}
+
+function openSocialMenu(player, anchor) {
+  const menu = $('#socialMenu');
+  if (!menu || !player?.playerId || !anchor) return;
+  appState.socialMenuTargetPlayerId = player.playerId;
+  menu.dataset.targetPlayerId = player.playerId;
+  $('#socialMenuTitle').textContent = `与 ${player.name} 互动`;
+  menu.hidden = false;
+  menu.style.visibility = 'hidden';
+  const anchorRect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const margin = 8;
+  const left = Math.min(
+    window.innerWidth - menuRect.width - margin,
+    Math.max(margin, anchorRect.left + anchorRect.width / 2 - menuRect.width / 2));
+  let top = anchorRect.bottom + margin;
+  if (top + menuRect.height > window.innerHeight - margin) {
+    top = Math.max(margin, anchorRect.top - menuRect.height - margin);
+  }
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  menu.style.visibility = '';
+  menu.querySelector('[data-social-kind]')?.focus({ preventScroll: true });
+}
+
+function showSocialInteraction(interaction) {
+  const profile = SOCIAL_INTERACTIONS[interaction?.kind];
+  if (!profile || !interaction?.senderPlayerId || !interaction?.targetPlayerId) return;
+  playGameSound(`social_${interaction.kind}`);
+  animateSocialInteraction(interaction, profile);
+}
+
+function animateSocialInteraction(interaction, profile) {
+  const players = $$('.opponent');
+  const source = players.find(element => element.dataset.playerId === interaction.senderPlayerId);
+  const target = players.find(element => element.dataset.playerId === interaction.targetPlayerId);
+  if (!source || !target) return;
+  const sourceRect = (source.querySelector('.opponent-avatar') || source).getBoundingClientRect();
+  const targetRect = (target.querySelector('.opponent-avatar') || target).getBoundingClientRect();
+  const startX = sourceRect.left + sourceRect.width / 2;
+  const startY = sourceRect.top + sourceRect.height / 2;
+  const endX = targetRect.left + targetRect.width / 2;
+  const endY = targetRect.top + targetRect.height / 2;
+  const flight = document.createElement('span');
+  flight.className = `social-flight is-${interaction.kind}`;
+  flight.textContent = profile.icon;
+  flight.setAttribute('aria-hidden', 'true');
+  flight.style.left = `${startX}px`;
+  flight.style.top = `${startY}px`;
+  document.body.append(flight);
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const duration = reducedMotion ? 1 : interaction.kind === 'rose' ? 820 : 620;
+  const curveY = Math.min(-70, -(Math.abs(endX - startX) * 0.12 + 38));
+  const animation = flight.animate([
+    { transform: 'translate(-50%, -50%) translate3d(0, 0, 0) rotate(-12deg) scale(.72)', opacity: .25 },
+    { transform: `translate(-50%, -50%) translate3d(${(endX - startX) * .5}px, ${(endY - startY) * .5 + curveY}px, 0) rotate(16deg) scale(1.18)`, opacity: 1, offset: .52 },
+    { transform: `translate(-50%, -50%) translate3d(${endX - startX}px, ${endY - startY}px, 0) rotate(${interaction.kind === 'rose' ? 8 : 32}deg) scale(1)`, opacity: 1 }
+  ], { duration, easing: 'cubic-bezier(.2,.72,.22,1)' });
+  animation.finished.then(() => {
+    flight.remove();
+    showSocialImpact(interaction.kind, interaction.targetPlayerId, endX, endY);
+  }).catch(() => flight.remove());
+}
+
+function showSocialImpact(kind, targetPlayerId, x, y) {
+  const impact = document.createElement('span');
+  impact.className = `social-impact is-${kind}`;
+  impact.textContent = kind === 'rose' ? '🌹 ✨' : kind === 'tomato' ? '🍅 💥' : '🥚 💥';
+  impact.setAttribute('aria-hidden', 'true');
+  impact.style.left = `${x}px`;
+  impact.style.top = `${y}px`;
+  document.body.append(impact);
+  const target = $$('.opponent').find(element => element.dataset.playerId === targetPlayerId);
+  target?.classList.add('is-social-hit', `is-social-${kind}`);
+  window.setTimeout(() => {
+    impact.remove();
+    target?.classList.remove('is-social-hit', `is-social-${kind}`);
+  }, kind === 'rose' ? 1050 : 720);
 }
 
 function renderDiscardHistory() {
@@ -1044,6 +1156,20 @@ $('#startButton').addEventListener('click', () => send('room.start'));
 $('#leaveRoomButton').addEventListener('click', () => send('room.leave'));
 $('#copyRoomCode').addEventListener('click', () => copyRoomCode(appState.room?.code));
 $('#copyGameRoomCode').addEventListener('click', () => copyRoomCode(appState.room?.code));
+$('#closeSocialMenu').addEventListener('click', closeSocialMenu);
+$$('#socialMenu [data-social-kind]').forEach(button => button.addEventListener('click', () => {
+  const targetPlayerId = appState.socialMenuTargetPlayerId;
+  if (targetPlayerId) {
+    send('game.socialInteraction', { targetPlayerId, kind: button.dataset.socialKind });
+  }
+}));
+document.addEventListener('pointerdown', event => {
+  if ($('#socialMenu').hidden || event.target.closest('#socialMenu, .opponent-avatar-button')) return;
+  closeSocialMenu();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('#socialMenu').hidden) closeSocialMenu();
+});
 
 $('#drawPile').addEventListener('click', () => {
   const game = appState.room?.game;
@@ -1110,6 +1236,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('resize', () => {
+  closeSocialMenu();
   scheduleRingLayout($('#seatList'));
   scheduleRingLayout($('#opponents'));
 });

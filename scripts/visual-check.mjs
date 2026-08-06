@@ -172,6 +172,29 @@ try {
   }
   await pages[0].locator('#copyGameRoomCode').click();
   await pages[0].waitForFunction(() => [...document.querySelectorAll('.toast')].some(element => element.textContent.includes('已复制')));
+  await pages[0].locator('.opponent-avatar-button:not(:disabled)').first().click();
+  await pages[0].locator('#socialMenu').waitFor({ state: 'visible' });
+  const socialMenuDesktop = await pages[0].evaluate(() => {
+    const rect = document.querySelector('#socialMenu').getBoundingClientRect();
+    return {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+    };
+  });
+  if (!socialMenuDesktop.inside) throw new Error(`Desktop social menu is out of bounds: ${JSON.stringify(socialMenuDesktop)}`);
+  await pages[0].screenshot({ path: path.join(output, 'social-menu-desktop.png') });
+  await pages[0].locator('#socialMenu [data-social-kind="tomato"]').click();
+  if (!(await pages[0].locator('#socialMenu').isVisible())) {
+    throw new Error('Social menu closed after the first interaction, preventing repeated sends.');
+  }
+  await Promise.all([
+    pages[0].locator('.social-flight, .social-impact').first().waitFor({ state: 'visible' }),
+    pages[1].locator('.social-flight, .social-impact').first().waitFor({ state: 'visible' })
+  ]);
+  await pages[1].screenshot({ path: path.join(output, 'social-tomato-desktop.png') });
   const gameByCount = {};
   for (let count = 3; count <= 9; count += 1) {
     gameByCount[`${count}-desktop`] = await verifyMockRing(pages[0], 'game', count, { width: 1280, height: 800 });
@@ -185,6 +208,21 @@ try {
   await pages[0].setViewportSize({ width: 390, height: 844 });
   await pages[0].waitForTimeout(80);
   const gameMobileOverlaps = await pages[0].evaluate(overlapReport, '#opponents .opponent');
+  await pages[0].locator('.opponent-avatar-button:not(:disabled)').first().click();
+  await pages[0].locator('#socialMenu').waitFor({ state: 'visible' });
+  const socialMenuMobile = await pages[0].evaluate(() => {
+    const rect = document.querySelector('#socialMenu').getBoundingClientRect();
+    return {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+    };
+  });
+  if (!socialMenuMobile.inside) throw new Error(`Mobile social menu is out of bounds: ${JSON.stringify(socialMenuMobile)}`);
+  await pages[0].screenshot({ path: path.join(output, 'social-menu-mobile.png') });
+  await pages[0].locator('#closeSocialMenu').click();
   await pages[0].screenshot({ path: path.join(output, 'game-10-mobile.png') });
   await pages[0].setViewportSize({ width: 1280, height: 800 });
 
@@ -223,12 +261,31 @@ try {
   await mobilePage.screenshot({ path: path.join(output, 'identity-mobile.png'), fullPage: true });
   await mobile.close();
 
+  const testRoomContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const testRoomPage = await testRoomContext.newPage();
+  await testRoomPage.goto(`${serverUrl}/test_room`, { waitUntil: 'networkidle' });
+  await testRoomPage.locator('#gameView').waitFor({ state: 'visible' });
+  await testRoomPage.locator('.opponent-avatar-button:not(:disabled)').first().click();
+  await testRoomPage.locator('#socialMenu [data-social-kind="rose"]').click();
+  await testRoomPage.locator('.social-flight, .social-impact').first().waitFor({ state: 'visible' });
+  for (let click = 0; click < 10; click += 1) {
+    await testRoomPage.locator('#socialMenu [data-social-kind="egg"]').click();
+  }
+  await testRoomPage.waitForFunction(() =>
+    [...document.querySelectorAll('.toast')].some(element => element.textContent.includes('操作过于频繁')));
+  await testRoomPage.locator('#testConsoleToggle').click();
+  await testRoomPage.waitForFunction(() =>
+    document.querySelector('#testCurrentMessageLog')?.textContent.includes('献上了一朵玫瑰') &&
+    document.querySelector('#testGlobalMessageLog')?.textContent.includes('献上了一朵玫瑰'));
+  await testRoomPage.screenshot({ path: path.join(output, 'test-room-social-desktop.png') });
+  await testRoomContext.close();
+
   const intermediateOverlaps = [...Object.values(waitingByCount), ...Object.values(gameByCount)].flat();
   if (waitingOverlaps.length || waitingMobileOverlaps.length || gameOverlaps.length || gameMobileOverlaps.length || intermediateOverlaps.length) {
     throw new Error(`Ring overlap detected: ${JSON.stringify({ waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps })}`);
   }
 
-  console.log(JSON.stringify({ waitingCopy, gameCopy, waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps, screenshots: output }, null, 2));
+  console.log(JSON.stringify({ waitingCopy, gameCopy, socialMenuDesktop, socialMenuMobile, waitingByCount, gameByCount, waitingOverlaps, waitingMobileOverlaps, gameOverlaps, gameMobileOverlaps, screenshots: output }, null, 2));
   await Promise.all(contexts.map(context => context.close()));
 } finally {
   if (browser) await browser.close();

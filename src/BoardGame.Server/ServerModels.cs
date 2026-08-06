@@ -103,6 +103,29 @@ public sealed record ServiceResult(
         new(true, roomCode, Events: events);
 }
 
+public sealed record SocialInteractionView(
+    string InteractionId,
+    string Kind,
+    string SenderPlayerId,
+    string SenderName,
+    string TargetPlayerId,
+    string TargetName,
+    DateTimeOffset SentAtUtc);
+
+public sealed record SocialInteractionResult(
+    bool Success,
+    string? RoomCode = null,
+    SocialInteractionView? Interaction = null,
+    string? ErrorCode = null,
+    string? Message = null)
+{
+    public static SocialInteractionResult Fail(string code, string message) =>
+        new(false, ErrorCode: code, Message: message);
+
+    public static SocialInteractionResult Ok(string roomCode, SocialInteractionView interaction) =>
+        new(true, roomCode, interaction);
+}
+
 public sealed record CardView(string Id, string Kind, string? Color, int? Number);
 
 public sealed record RoomPlayerView(

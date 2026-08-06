@@ -13,6 +13,8 @@ TestRoomHarnessControlsCards();
 Console.WriteLine("PASS  local test room controls cards and turns");
 GameEventVisibilitySeparatesPrivateDrawHints();
 Console.WriteLine("PASS  game event visibility separates private draw hints");
+SocialInteractionsValidateKindsAndCooldown();
+Console.WriteLine("PASS  social interactions validate kinds without changing game state");
 
 var baseUrl = args.FirstOrDefault() ?? "http://127.0.0.1:5080";
 var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
@@ -84,6 +86,40 @@ if (game.GetProperty("pendingDrawCount").GetInt32() != 0 ||
 var currentPlayerId = game.GetProperty("currentPlayerId").GetString();
 var startingVersion = game.GetProperty("version").GetInt64();
 Console.WriteLine("PASS  match started with private hands");
+
+await host.SendAsync("game.socialInteraction", new
+{
+    targetPlayerId = guestIdentity.PlayerId,
+    kind = "tomato"
+});
+var hostInteraction = await host.ExpectAsync(
+    root => TypeOf(root) == "game.socialInteraction",
+    "host receives social interaction broadcast");
+var guestInteraction = await guest.ExpectAsync(
+    root => TypeOf(root) == "game.socialInteraction",
+    "guest receives social interaction broadcast");
+foreach (var interactionMessage in new[] { hostInteraction, guestInteraction })
+{
+    var interaction = interactionMessage.GetProperty("payload");
+    if (interaction.GetProperty("kind").GetString() != "tomato" ||
+        interaction.GetProperty("senderPlayerId").GetString() != hostIdentity.PlayerId ||
+        interaction.GetProperty("targetPlayerId").GetString() != guestIdentity.PlayerId)
+    {
+        throw new InvalidOperationException("Social interaction payload was not broadcast intact.");
+    }
+}
+Console.WriteLine("PASS  social interaction broadcast reached every player");
+
+await host.SendAsync("game.socialInteraction", new
+{
+    targetPlayerId = hostIdentity.PlayerId,
+    kind = "egg"
+});
+await host.ExpectAsync(
+    root => TypeOf(root) == "command.error" &&
+            root.GetProperty("payload").GetProperty("code").GetString() == "interaction_self_target",
+    "self-targeted social interaction rejected");
+Console.WriteLine("PASS  social interaction rejected self targeting");
 
 var currentClient = currentPlayerId == hostIdentity.PlayerId ? host : guest;
 await currentClient.SendAsync("game.draw", new { expectedVersion = startingVersion });
@@ -174,7 +210,7 @@ await host.ExpectAsync(
     "new match started after every player readied again");
 Console.WriteLine("PASS  host started a new match after every player readied again");
 
-Console.WriteLine("\n15/15 integration checks passed.");
+Console.WriteLine("\n18/18 integration checks passed.");
 return 0;
 
 static async Task<GuestIdentity> CreateGuestAsync(HttpClient http, string name, string avatarId)
@@ -266,6 +302,98 @@ static void RoomIdleMaintenanceClosesRoom()
     finally
     {
         Directory.Delete(contentRoot, recursive: true);
+    }
+}
+
+static void SocialInteractionsValidateKindsAndCooldown()
+{
+    var contentRoot = Path.Combine(AppContext.BaseDirectory, $"social-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(contentRoot);
+    try
+    {
+        var rooms = new RoomService(
+            new FileStore(new TestWebHostEnvironment(contentRoot)),
+            new ConfigurationBuilder().Build(),
+            NullLogger<RoomService>.Instance);
+        var host = new BoardGame.Server.GuestIdentity
+        {
+            PlayerId = "social-host",
+            Token = "social-host-token",
+            Name = "Social Host",
+            LastSeenUtc = DateTimeOffset.UtcNow
+        };
+        var guest = new BoardGame.Server.GuestIdentity
+        {
+            PlayerId = "social-guest",
+            Token = "social-guest-token",
+            Name = "Social Guest",
+            LastSeenUtc = DateTimeOffset.UtcNow
+        };
+        var roomCode = rooms.CreateRoom(host, 2).RoomCode
+            ?? throw new InvalidOperationException("Failed to create social interaction fixture.");
+        rooms.JoinRoom(guest, roomCode);
+        rooms.SetReady(host.PlayerId, true);
+        rooms.SetReady(guest.PlayerId, true);
+        rooms.StartMatch(host.PlayerId);
+        var startingVersion = rooms.GetView(roomCode, host.PlayerId)!.Game!.Version;
+        var now = DateTimeOffset.UtcNow;
+
+        var kinds = new[] { "egg", "tomato", "rose" };
+        var firstBurst = Enumerable.Range(0, 10)
+            .Select(index => rooms.SendSocialInteraction(
+                host.PlayerId,
+                guest.PlayerId,
+                kinds[index % kinds.Length],
+                now.AddMilliseconds(index * 90)))
+            .ToList();
+        var eleventh = rooms.SendSocialInteraction(
+            host.PlayerId,
+            guest.PlayerId,
+            "egg",
+            now.AddMilliseconds(900));
+        var duringBlock = rooms.SendSocialInteraction(
+            host.PlayerId,
+            guest.PlayerId,
+            "rose",
+            now.AddMilliseconds(3899));
+        var afterBlock = rooms.SendSocialInteraction(
+            host.PlayerId,
+            guest.PlayerId,
+            "rose",
+            now.AddMilliseconds(3900));
+
+        var nineInteractions = Enumerable.Range(0, 9)
+            .Select(index => rooms.SendSocialInteraction(
+                guest.PlayerId,
+                host.PlayerId,
+                "tomato",
+                now.AddMilliseconds(index * 100)))
+            .ToList();
+        var nextWindow = Enumerable.Range(0, 10)
+            .Select(index => rooms.SendSocialInteraction(
+                guest.PlayerId,
+                host.PlayerId,
+                "egg",
+                now.AddMilliseconds(3900 + index * 5)))
+            .ToList();
+        var invalid = rooms.SendSocialInteraction(guest.PlayerId, host.PlayerId, "confetti", now.AddSeconds(5));
+        var endingVersion = rooms.GetView(roomCode, host.PlayerId)!.Game!.Version;
+
+        if (firstBurst.Any(result => !result.Success) ||
+            eleventh.Success || eleventh.ErrorCode != "interaction_too_fast" ||
+            duringBlock.Success || duringBlock.ErrorCode != "interaction_too_fast" ||
+            !afterBlock.Success || afterBlock.Interaction?.Kind != "rose" ||
+            nineInteractions.Any(result => !result.Success) ||
+            nextWindow.Any(result => !result.Success) ||
+            invalid.Success || invalid.ErrorCode != "interaction_kind_invalid" ||
+            endingVersion != startingVersion)
+        {
+            throw new InvalidOperationException("Social interaction validation or game-version isolation failed.");
+        }
+    }
+    finally
+    {
+        Directory.Delete(contentRoot, true);
     }
 }
 

@@ -6,6 +6,7 @@ public sealed class RoomService
 {
     private const string RoomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private readonly Dictionary<string, RoomState> _rooms = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SocialInteractionRateLimiter _socialInteractionRateLimiter = new();
     private readonly object _gate = new();
     private readonly FileStore _store;
     private readonly ILogger<RoomService> _logger;
@@ -369,6 +370,67 @@ public sealed class RoomService
 
             FinishActionUnsafe(gameResult.Room, playerActivity: true);
             return ServiceResult.Ok(gameResult.Room.Code, action.Events);
+        }
+    }
+
+    public SocialInteractionResult SendSocialInteraction(
+        string senderPlayerId,
+        string? targetPlayerId,
+        string? kind,
+        DateTimeOffset? now = null)
+    {
+        lock (_gate)
+        {
+            var gameResult = FindActiveGameUnsafe(senderPlayerId);
+            if (gameResult.Room is null || gameResult.Game is null)
+            {
+                return SocialInteractionResult.Fail("not_in_match", "当前没有进行中的游戏。");
+            }
+
+            if (string.IsNullOrWhiteSpace(targetPlayerId))
+            {
+                return SocialInteractionResult.Fail("interaction_target_required", "请选择互动玩家。");
+            }
+
+            if (senderPlayerId == targetPlayerId)
+            {
+                return SocialInteractionResult.Fail("interaction_self_target", "不能给自己发送互动。");
+            }
+
+            if (!SocialInteractionRules.IsSupportedKind(kind))
+            {
+                return SocialInteractionResult.Fail("interaction_kind_invalid", "不支持这种互动方式。");
+            }
+
+            var sender = gameResult.Room.Players.Single(player => player.PlayerId == senderPlayerId);
+            var target = gameResult.Room.Players.SingleOrDefault(player => player.PlayerId == targetPlayerId);
+            if (target is null || gameResult.Game.Players.All(player => player.PlayerId != targetPlayerId))
+            {
+                return SocialInteractionResult.Fail("interaction_target_invalid", "该玩家不在当前对局中。");
+            }
+
+            if (!target.Connected)
+            {
+                return SocialInteractionResult.Fail("interaction_target_offline", "该玩家当前离线，暂时无法互动。");
+            }
+
+            var sentAt = now ?? DateTimeOffset.UtcNow;
+            if (!_socialInteractionRateLimiter.TryAcquire(senderPlayerId, targetPlayerId, sentAt))
+            {
+                return SocialInteractionResult.Fail("interaction_too_fast", "操作过于频繁，请 3 秒后再试。");
+            }
+
+            SaveUnsafe(gameResult.Room, playerActivity: true);
+            return SocialInteractionResult.Ok(
+                gameResult.Room.Code,
+                new SocialInteractionView(
+                    Guid.NewGuid().ToString("N"),
+                    kind!,
+                    sender.PlayerId,
+                    sender.Name,
+                    target.PlayerId,
+                    target.Name,
+                    sentAt));
         }
     }
 

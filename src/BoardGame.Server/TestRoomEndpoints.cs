@@ -25,6 +25,8 @@ public static class TestRoomEndpoints
             LocalJson(context, () => service.Pass(request)));
         app.MapPost("/test_room/api/challenge", (HttpContext context, TestRoomService service, TestRoomChallengeRequest request) =>
             LocalJson(context, () => service.Challenge(request)));
+        app.MapPost("/test_room/api/social", (HttpContext context, TestRoomService service, TestRoomSocialRequest request) =>
+            LocalJson(context, () => service.SocialInteraction(request)));
         app.MapPost("/test_room/api/request-end", (HttpContext context, TestRoomService service, TestRoomPlayerRequest request) =>
             LocalJson(context, () => service.RequestEnd(request)));
         app.MapPost("/test_room/api/vote-end", (HttpContext context, TestRoomService service, TestRoomVoteRequest request) =>

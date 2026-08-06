@@ -29,7 +29,7 @@
     return `${color}${value}`;
   }
 
-  async function request(path, body = null, followTurn = true) {
+  async function request(path, body = null, followTurn = true, deliverState = true) {
     const previousCurrentPlayerId = controller.state?.currentPlayerId;
     const viewingPlayerId = controller.viewerPlayerId;
     const response = await fetch(`/test_room/api/${path}`, {
@@ -45,7 +45,7 @@
       Object.entries(result.privateEvents || {})
         .map(([playerId, events]) => [playerId, events.filter(eventName => !eventName.startsWith('test_'))])
         .filter(([, events]) => events.length));
-    const actingPlayerId = body?.playerId || body?.challengerPlayerId || viewingPlayerId;
+    const actingPlayerId = body?.playerId || body?.challengerPlayerId || body?.senderPlayerId || viewingPlayerId;
     if (path === 'reset') {
       controller.globalMessages = [];
       controller.playerMessages = {};
@@ -61,7 +61,7 @@
     renderController();
     const visiblePlayerId = viewingPlayerId || controller.viewerPlayerId;
     const visibleEvents = [...publicEvents, ...(privateEvents[visiblePlayerId] || [])];
-    deliverSnapshot(visibleEvents);
+    if (deliverState) deliverSnapshot(visibleEvents);
     if (!result.success) controller.notify?.(result.message || '测试操作失败。', true);
     return result;
   }
@@ -228,6 +228,29 @@
     });
   }
 
+  function recordSocialInteraction(interaction) {
+    const action = {
+      egg: '砸了一个鸡蛋',
+      tomato: '扔了一个番茄',
+      rose: '献上了一朵玫瑰'
+    }[interaction.kind] || '发起了互动';
+    const entry = {
+      eventName: `social_${interaction.kind}`,
+      actingPlayerId: interaction.senderPlayerId,
+      scope: 'global',
+      occurredAt: new Date(),
+      messageText: `向 ${interaction.targetName}${action}。`
+    };
+    controller.globalMessages = [entry, ...controller.globalMessages].slice(0, 100);
+    controller.state.players.forEach(player => {
+      controller.playerMessages[player.playerId] = [
+        entry,
+        ...(controller.playerMessages[player.playerId] || [])
+      ].slice(0, 100);
+    });
+    renderMessageLogs();
+  }
+
   function renderMessageList(container, messages, showScope) {
     container.replaceChildren();
     if (!messages.length) {
@@ -251,7 +274,7 @@
         heading.append(scope);
       }
       const message = document.createElement('p');
-      message.textContent = eventText(entry.eventName);
+      message.textContent = entry.messageText || eventText(entry.eventName);
       item.append(heading, message);
       container.append(item);
     });
@@ -419,6 +442,32 @@
         challengerPlayerId: viewerId,
         targetPlayerId: payload.targetPlayerId
       }, false);
+      case 'game.socialInteraction': {
+        const sender = selectedViewer();
+        const target = controller.state.players.find(player => player.playerId === payload.targetPlayerId);
+        if (!sender || !target || sender.playerId === target.playerId) {
+          controller.notify?.('请选择另一名测试玩家进行互动。', true);
+          return null;
+        }
+        const result = await request('social', {
+          senderPlayerId: sender.playerId,
+          targetPlayerId: target.playerId,
+          kind: payload.kind
+        }, false, false);
+        if (!result.success) return null;
+        const interaction = {
+          interactionId: `test-social-${Date.now()}`,
+          kind: payload.kind,
+          senderPlayerId: sender.playerId,
+          senderName: sender.name,
+          targetPlayerId: target.playerId,
+          targetName: target.name,
+          sentAtUtc: new Date().toISOString()
+        };
+        recordSocialInteraction(interaction);
+        controller.deliver?.({ type: 'game.socialInteraction', payload: interaction });
+        return null;
+      }
       case 'game.requestEnd': return request('request-end', { playerId: viewerId }, false);
       case 'game.voteEnd': return request('vote-end', { playerId: viewerId, approve: payload.approve }, false);
       case 'room.create': return request('reset', { playerCount: payload.maxPlayers || 4 });

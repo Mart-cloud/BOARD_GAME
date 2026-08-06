@@ -85,6 +85,17 @@ public sealed class SocketHub
         }
     }
 
+    public async Task BroadcastRoomMessageAsync(
+        string roomCode,
+        object message,
+        CancellationToken cancellationToken = default)
+    {
+        foreach (var playerId in _rooms.GetPlayerIds(roomCode))
+        {
+            await SendAsync(playerId, message, cancellationToken);
+        }
+    }
+
     private async Task SendSocketAsync(WebSocket socket, object message, CancellationToken cancellationToken)
     {
         if (socket.State != WebSocketState.Open)

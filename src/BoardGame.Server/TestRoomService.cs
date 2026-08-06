@@ -7,6 +7,7 @@ public sealed record TestRoomCreateRequest(int PlayerCount);
 public sealed record TestRoomPlayRequest(string PlayerId, string CardId, string? ChosenColor, bool DeclareUno);
 public sealed record TestRoomPlayerRequest(string PlayerId);
 public sealed record TestRoomChallengeRequest(string ChallengerPlayerId, string TargetPlayerId);
+public sealed record TestRoomSocialRequest(string SenderPlayerId, string TargetPlayerId, string Kind);
 public sealed record TestRoomCardRequest(string PlayerId, TestCardSpec Card, int Count = 1);
 public sealed record TestRoomRemoveCardRequest(string PlayerId, string CardId);
 public sealed record TestRoomQueueRequest(TestCardSpec Card, int Count = 1);
@@ -71,6 +72,7 @@ public sealed class TestRoomService
 
     private readonly object _gate = new();
     private readonly List<UnoCard> _queuedDrawCards = [];
+    private readonly SocialInteractionRateLimiter _socialInteractionRateLimiter = new();
     private UnoGame _game;
     private int _cardSequence;
     private int _matchSequence;
@@ -93,6 +95,7 @@ public sealed class TestRoomService
         lock (_gate)
         {
             _queuedDrawCards.Clear();
+            _socialInteractionRateLimiter.Clear();
             _game = CreateGame(Math.Clamp(playerCount, 2, 10));
             return Ok(["test_match_reset"]);
         }
@@ -152,6 +155,34 @@ public sealed class TestRoomService
                 new Random(_cardSequence + 47));
             SyncQueuedCards();
             return FromAction(result, request.ChallengerPlayerId);
+        }
+    }
+
+    public TestRoomResponse SocialInteraction(TestRoomSocialRequest request)
+    {
+        lock (_gate)
+        {
+            var sender = FindPlayer(request.SenderPlayerId);
+            var target = FindPlayer(request.TargetPlayerId);
+            if (sender is null || target is null || sender.PlayerId == target.PlayerId)
+            {
+                return Fail("interaction_target_invalid", "请选择另一名测试玩家进行互动。");
+            }
+
+            if (!SocialInteractionRules.IsSupportedKind(request.Kind))
+            {
+                return Fail("interaction_kind_invalid", "不支持这种互动方式。");
+            }
+
+            if (!_socialInteractionRateLimiter.TryAcquire(
+                    sender.PlayerId,
+                    target.PlayerId,
+                    DateTimeOffset.UtcNow))
+            {
+                return Fail("interaction_too_fast", "操作过于频繁，请 3 秒后再试。");
+            }
+
+            return Ok(["test_social_interaction"]);
         }
     }
 
