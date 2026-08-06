@@ -66,10 +66,8 @@ const eventMessages = {
   post_penalty_play_available: '罚牌已结算，可以出一张合法牌或继续普通摸牌。',
   post_penalty_card_played: '玩家摸完罚牌后打出了一张牌。',
   post_penalty_play_declined: '玩家放弃直接出牌，进入普通摸牌。',
-  drawn_card_playable: '新摸到的牌可以打出。',
-  drawn_card_unplayable: '新摸到的牌不符合出牌要求。',
-  drawn_card_played: '玩家打出了刚摸到的牌。',
-  drawn_card_declined: '玩家结束了摸牌后的回合。',
+  post_draw_card_played: '玩家摸牌后打出了一张牌。',
+  post_draw_passed: '玩家摸牌后选择了过。',
   seat_changed: '座位已经调整。',
   end_vote_started: '有玩家发起了结束本局投票。',
   end_vote_approved: '一名玩家同意结束本局。',
@@ -519,8 +517,8 @@ function renderGame(room) {
       ? `只能叠加 +2/+4，或摸取累计的 ${game.pendingDrawCount} 张牌`
       : isMyTurn && game.mustPlayAfterPenalty
         ? '可以出一张合法牌；不出则点击牌堆进行普通摸牌'
-        : isMyTurn && game.drawnCardId
-          ? '只能打出刚摸到的牌；不出则点击“过”结束回合'
+        : isMyTurn && game.hasDrawnThisTurn
+          ? '已摸牌，可以打出任意一张合法手牌，或点击“过”结束回合'
         : isMyTurn
           ? '可以出一张合法牌，也可以主动点击牌堆摸牌'
           : `等待 ${game.currentPlayerName} 操作`;
@@ -532,12 +530,12 @@ function renderGame(room) {
     appState.discardHistory = appState.discardHistory.slice(0, 2);
   }
   renderDiscardHistory();
-  $('#drawPile').disabled = !isMyTurn || Boolean(game.drawnCardId);
+  $('#drawPile').disabled = !isMyTurn || game.hasDrawnThisTurn;
   $('#drawPile').title = game.pendingDrawCount > 0
     ? `摸取累计的 ${game.pendingDrawCount} 张牌`
-    : game.drawnCardId ? '已经摸过牌' : game.mustPlayAfterPenalty ? '放弃直接出牌并普通摸牌' : '摸一张牌';
-  $('#passTurnButton').hidden = !isMyTurn || !game.drawnCardId;
-  $('#passTurnButton').disabled = !isMyTurn || !game.drawnCardId;
+    : game.hasDrawnThisTurn ? '已经摸过牌' : game.mustPlayAfterPenalty ? '放弃直接出牌并普通摸牌' : '摸一张牌';
+  $('#passTurnButton').hidden = !isMyTurn || !game.hasDrawnThisTurn;
+  $('#passTurnButton').disabled = !isMyTurn || !game.hasDrawnThisTurn;
   $('#declareUno').disabled = !isMyTurn || game.myHand.length !== 2;
   if ($('#declareUno').disabled) $('#declareUno').checked = false;
 
@@ -1173,12 +1171,12 @@ document.addEventListener('keydown', event => {
 
 $('#drawPile').addEventListener('click', () => {
   const game = appState.room?.game;
-  if (game && !game.drawnCardId) send('game.draw', { expectedVersion: game.version });
+  if (game && !game.hasDrawnThisTurn) send('game.draw', { expectedVersion: game.version });
 });
 
 $('#passTurnButton').addEventListener('click', () => {
   const game = appState.room?.game;
-  if (game?.drawnCardId) send('game.pass', { expectedVersion: game.version });
+  if (game?.hasDrawnThisTurn) send('game.pass', { expectedVersion: game.version });
 });
 
 $('#playCardButton').addEventListener('click', requestPlaySelectedCard);

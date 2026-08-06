@@ -46,7 +46,7 @@ public sealed record TestRoomSnapshot(
     int DrawPileCount,
     int PendingDrawCount,
     bool MustPlayAfterPenalty,
-    string? DrawnCardId,
+    bool HasDrawnThisTurn,
     IReadOnlyList<string> PlayableCardIds,
     IReadOnlyList<string> UnoChallengeTargetPlayerIds,
     DateTimeOffset TurnDeadlineUtc,
@@ -118,7 +118,7 @@ public sealed class TestRoomService
                 request.DeclareUno,
                 DateTimeOffset.UtcNow,
                 new Random(_cardSequence + 17));
-            return FromAction(result, request.PlayerId);
+            return FromAction(result);
         }
     }
 
@@ -132,7 +132,7 @@ public sealed class TestRoomService
                 DateTimeOffset.UtcNow,
                 new Random(_cardSequence + 31));
             SyncQueuedCards();
-            return FromAction(result, request.PlayerId);
+            return FromAction(result);
         }
     }
 
@@ -140,7 +140,7 @@ public sealed class TestRoomService
     {
         lock (_gate)
         {
-            return FromAction(_game.PassDrawnCard(request.PlayerId, DateTimeOffset.UtcNow), request.PlayerId);
+            return FromAction(_game.PassAfterDraw(request.PlayerId, DateTimeOffset.UtcNow));
         }
     }
 
@@ -154,7 +154,7 @@ public sealed class TestRoomService
                 request.TargetPlayerId,
                 new Random(_cardSequence + 47));
             SyncQueuedCards();
-            return FromAction(result, request.ChallengerPlayerId);
+            return FromAction(result);
         }
     }
 
@@ -190,9 +190,7 @@ public sealed class TestRoomService
     {
         lock (_gate)
         {
-            return FromAction(
-                _game.RequestEndMatch(request.PlayerId, DateTimeOffset.UtcNow),
-                request.PlayerId);
+            return FromAction(_game.RequestEndMatch(request.PlayerId, DateTimeOffset.UtcNow));
         }
     }
 
@@ -200,9 +198,7 @@ public sealed class TestRoomService
     {
         lock (_gate)
         {
-            return FromAction(
-                _game.VoteToEndMatch(request.PlayerId, request.Approve, DateTimeOffset.UtcNow),
-                request.PlayerId);
+            return FromAction(_game.VoteToEndMatch(request.PlayerId, request.Approve, DateTimeOffset.UtcNow));
         }
     }
 
@@ -264,10 +260,6 @@ public sealed class TestRoomService
                 return Fail("card_not_found", "没有找到这张测试手牌。");
             }
 
-            if (_game.DrawnCardId == request.CardId)
-            {
-                _game.DrawnCardId = null;
-            }
             _game.Version++;
             return Ok(["test_card_removed"]);
         }
@@ -299,7 +291,7 @@ public sealed class TestRoomService
             _game.ActiveColor = activeColor.Value;
             _game.PendingDrawCount = 0;
             _game.MustPlayAfterPenalty = false;
-            _game.DrawnCardId = null;
+            _game.HasDrawnThisTurn = false;
             _game.Version++;
             return Ok(["test_top_card_changed"]);
         }
@@ -318,7 +310,7 @@ public sealed class TestRoomService
             _game.CurrentPlayerIndex = index;
             _game.PendingDrawCount = 0;
             _game.MustPlayAfterPenalty = false;
-            _game.DrawnCardId = null;
+            _game.HasDrawnThisTurn = false;
             _game.UnoChallengeTargetPlayerIds.Clear();
             _game.TurnSequence++;
             _game.Version++;
@@ -428,14 +420,14 @@ public sealed class TestRoomService
         return false;
     }
 
-    private TestRoomResponse FromAction(GameActionResult result, string actingPlayerId)
+    private TestRoomResponse FromAction(GameActionResult result)
     {
         if (!result.Success)
         {
             return Fail(result.ErrorCode ?? "action_failed", TranslateError(result));
         }
 
-        var distribution = GameEventVisibility.Split(result.Events, actingPlayerId);
+        var distribution = GameEventVisibility.Split(result.Events);
         return new TestRoomResponse(
             true,
             BuildSnapshot(),
@@ -483,7 +475,7 @@ public sealed class TestRoomService
             _game.DrawPile.Count,
             _game.PendingDrawCount,
             _game.MustPlayAfterPenalty,
-            _game.DrawnCardId,
+            _game.HasDrawnThisTurn,
             current.Hand.Where(card => _game.CanPlay(card, current)).Select(card => card.Id).ToList(),
             _game.UnoChallengeTargetPlayerIds.ToList(),
             _game.TurnDeadlineUtc,
@@ -506,8 +498,8 @@ public sealed class TestRoomService
         "card_not_playable" => "这张牌现在不能打出。",
         "last_card_must_be_number" => "最后一张牌必须是数字牌。",
         "color_required" => "万能牌必须选择一种颜色。",
-        "drawn_card_pending" => "请打出刚摸到的牌，或选择过牌。",
-        "nothing_to_pass" => "当前没有可以放弃的新摸牌。",
+        "post_draw_action_pending" => "本回合已经摸过牌，请打出任意合法牌或选择过牌。",
+        "nothing_to_pass" => "本回合尚未进行普通摸牌，不能过牌。",
         "match_finished" => "测试牌局已经结束，请重置牌局。",
         _ => result.Message ?? "操作失败。"
     };

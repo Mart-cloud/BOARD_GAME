@@ -29,6 +29,11 @@ public sealed class RoomService
             NormalizeSeats(room);
             if (room.Game is not null)
             {
+                if (room.Game.LegacyDrawnCardId is not null)
+                {
+                    room.Game.HasDrawnThisTurn = true;
+                    room.Game.LegacyDrawnCardId = null;
+                }
                 room.Game.UnoChallengeTargetPlayerIds ??= [];
                 room.Game.EndRequestCooldownUntilUtc ??= [];
                 if (room.Game.EndVote is not null)
@@ -486,7 +491,7 @@ public sealed class RoomService
         }
     }
 
-    public ServiceResult PassDrawnCard(string playerId, long? expectedVersion)
+    public ServiceResult PassAfterDraw(string playerId, long? expectedVersion)
     {
         lock (_gate)
         {
@@ -501,7 +506,7 @@ public sealed class RoomService
                 return ServiceResult.Fail("version_conflict", "游戏状态已更新，正在同步最新状态。");
             }
 
-            var action = gameResult.Game.PassDrawnCard(playerId);
+            var action = gameResult.Game.PassAfterDraw(playerId);
             if (!action.Success)
             {
                 return ServiceResult.Fail(action.ErrorCode!, TranslateGameError(action));
@@ -861,7 +866,7 @@ public sealed class RoomService
             game.DrawPile.Count,
             game.PendingDrawCount,
             game.MustPlayAfterPenalty,
-            game.DrawnCardId,
+            game.HasDrawnThisTurn,
             playableCardIds,
             game.UnoChallengeTargetPlayerIds,
             game.TurnDeadlineUtc,
@@ -989,8 +994,8 @@ public sealed class RoomService
         "card_not_playable" => "这张牌现在不能打出。",
         "last_card_must_be_number" => "最后一张牌必须是数字牌，功能牌不能作为最后一张打出。",
         "color_required" => "万能牌必须选择一种颜色。",
-        "drawn_card_pending" => "请打出刚摸到的牌，或选择过牌。",
-        "nothing_to_pass" => "当前没有可以放弃的新摸牌。",
+        "post_draw_action_pending" => "本回合已经摸过牌，请打出任意合法牌或选择过牌。",
+        "nothing_to_pass" => "本回合尚未进行普通摸牌，不能过牌。",
         "player_not_found" => "该玩家不在当前对局中。",
         "cannot_challenge_self" => "不能质疑自己。",
         "uno_challenge_unavailable" => "该玩家的质疑窗口已经结束。",

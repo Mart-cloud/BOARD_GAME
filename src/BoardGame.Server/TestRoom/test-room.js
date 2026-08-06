@@ -106,7 +106,7 @@
         drawPileCount: state.drawPileCount,
         pendingDrawCount: state.pendingDrawCount,
         mustPlayAfterPenalty: state.mustPlayAfterPenalty,
-        drawnCardId: state.drawnCardId,
+        hasDrawnThisTurn: state.hasDrawnThisTurn,
         playableCardIds: viewer.playerId === state.currentPlayerId ? state.playableCardIds : [],
         unoChallengeTargetPlayerIds: state.unoChallengeTargetPlayerIds,
         turnDeadlineUtc: state.turnDeadlineUtc,

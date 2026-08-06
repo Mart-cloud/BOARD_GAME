@@ -11,8 +11,8 @@ RoomIdleMaintenanceClosesRoom();
 Console.WriteLine("PASS  idle room closed after ten minutes");
 TestRoomHarnessControlsCards();
 Console.WriteLine("PASS  local test room controls cards and turns");
-GameEventVisibilitySeparatesPrivateDrawHints();
-Console.WriteLine("PASS  game event visibility separates private draw hints");
+GameEventsNoLongerExposeDrawPlayabilityHints();
+Console.WriteLine("PASS  draw playability hints were removed from the protocol");
 SocialInteractionsValidateKindsAndCooldown();
 Console.WriteLine("PASS  social interactions validate kinds without changing game state");
 
@@ -79,7 +79,7 @@ var started = await host.ExpectAsync(
 var game = started.GetProperty("payload").GetProperty("game");
 if (game.GetProperty("pendingDrawCount").GetInt32() != 0 ||
     game.GetProperty("mustPlayAfterPenalty").GetBoolean() ||
-    !IsNullOrMissing(game, "drawnCardId"))
+    game.GetProperty("hasDrawnThisTurn").GetBoolean())
 {
     throw new InvalidOperationException("A new match returned invalid draw-penalty state.");
 }
@@ -129,7 +129,7 @@ var advanced = await currentClient.ExpectAsync(
             drawnGame.ValueKind == JsonValueKind.Object &&
             drawnGame.GetProperty("version").GetInt64() > startingVersion &&
             drawnGame.GetProperty("currentPlayerId").GetString() == currentPlayerId &&
-            drawnGame.GetProperty("drawnCardId").ValueKind == JsonValueKind.String,
+            drawnGame.GetProperty("hasDrawnThisTurn").GetBoolean(),
     "game version advanced after draw");
 var newVersion = advanced.GetProperty("payload").GetProperty("game").GetProperty("version").GetInt64();
 var otherClient = ReferenceEquals(currentClient, host) ? guest : host;
@@ -139,13 +139,14 @@ var otherDrawSnapshot = await otherClient.ExpectAsync(
     "other player snapshot after draw");
 var currentEvents = EventNames(advanced);
 var otherEvents = EventNames(otherDrawSnapshot);
-if ((!currentEvents.Contains("drawn_card_playable") && !currentEvents.Contains("drawn_card_unplayable")) ||
+if (!currentEvents.Contains("card_drawn") || !otherEvents.Contains("card_drawn") ||
+    currentEvents.Contains("drawn_card_playable") || currentEvents.Contains("drawn_card_unplayable") ||
     otherEvents.Contains("drawn_card_playable") || otherEvents.Contains("drawn_card_unplayable"))
 {
-    throw new InvalidOperationException("Drawn-card playability leaked to another player.");
+    throw new InvalidOperationException("Obsolete drawn-card playability hints were still sent.");
 }
-Console.WriteLine("PASS  drawn-card playability stayed private to the drawing player");
-Console.WriteLine($"PASS  normal draw kept the turn and exposed only the drawn card ({startingVersion} -> {newVersion})");
+Console.WriteLine("PASS  normal draw sent no drawn-card playability hint");
+Console.WriteLine($"PASS  normal draw kept the turn with all legal cards available ({startingVersion} -> {newVersion})");
 
 await currentClient.SendAsync("game.pass", new { expectedVersion = newVersion });
 var passed = await currentClient.ExpectAsync(
@@ -154,9 +155,9 @@ var passed = await currentClient.ExpectAsync(
             passedGame.ValueKind == JsonValueKind.Object &&
             passedGame.GetProperty("version").GetInt64() > newVersion &&
             passedGame.GetProperty("currentPlayerId").GetString() != currentPlayerId &&
-            IsNullOrMissing(passedGame, "drawnCardId"),
+            !passedGame.GetProperty("hasDrawnThisTurn").GetBoolean(),
     "pass after drawing advanced the turn");
-Console.WriteLine("PASS  passing the newly drawn card advanced the turn");
+Console.WriteLine("PASS  passing after a normal draw advanced the turn");
 
 var passedGame = passed.GetProperty("payload").GetProperty("game");
 var passedVersion = passedGame.GetProperty("version").GetInt64();
@@ -407,6 +408,9 @@ static void TestRoomHarnessControlsCards()
     }
 
     var drawingPlayer = reset.State.CurrentPlayerId;
+    var handBeforeDraw = reset.State.Players.Single(player => player.PlayerId == drawingPlayer).Hand
+        .Select(card => card.Id)
+        .ToHashSet(StringComparer.Ordinal);
     var queued = testRoom.QueueDraw(new TestRoomQueueRequest(
         new TestCardSpec("number", "blue", 9),
         2));
@@ -417,9 +421,9 @@ static void TestRoomHarnessControlsCards()
 
     var drawn = testRoom.Draw(new TestRoomPlayerRequest(drawingPlayer));
     var playerAfterDraw = drawn.State.Players.Single(player => player.PlayerId == drawingPlayer);
-    var drawnCard = playerAfterDraw.Hand.SingleOrDefault(card => card.Id == drawn.State.DrawnCardId);
+    var drawnCard = playerAfterDraw.Hand.SingleOrDefault(card => !handBeforeDraw.Contains(card.Id));
     if (!drawn.Success || drawnCard is not { Kind: "number", Color: "blue", Number: 9 } ||
-        drawn.State.QueuedDrawCards.Count != 1)
+        !drawn.State.HasDrawnThisTurn || drawn.State.QueuedDrawCards.Count != 1)
     {
         throw new InvalidOperationException("The next forced draw card was not delivered in order.");
     }
@@ -470,17 +474,14 @@ static void TestRoomHarnessControlsCards()
     }
 }
 
-static void GameEventVisibilitySeparatesPrivateDrawHints()
+static void GameEventsNoLongerExposeDrawPlayabilityHints()
 {
     var distribution = GameEventVisibility.Split(
-        ["card_drawn", "drawn_card_playable", "drawn_card_unplayable"],
-        "player-i");
-    if (!distribution.PublicEvents.SequenceEqual(["card_drawn"]) ||
-        !distribution.PrivateEvents.TryGetValue("player-i", out var privateEvents) ||
-        !privateEvents.SequenceEqual(["drawn_card_playable", "drawn_card_unplayable"]) ||
-        distribution.PrivateEvents.ContainsKey("player-j"))
+        ["card_drawn", "post_draw_card_played"]);
+    if (!distribution.PublicEvents.SequenceEqual(["card_drawn", "post_draw_card_played"]) ||
+        distribution.PrivateEvents.Count != 0)
     {
-        throw new InvalidOperationException("Private draw hints were not restricted to the acting player.");
+        throw new InvalidOperationException("Draw events unexpectedly created private playability hints.");
     }
 }
 

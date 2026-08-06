@@ -265,6 +265,47 @@ try {
   const testRoomPage = await testRoomContext.newPage();
   await testRoomPage.goto(`${serverUrl}/test_room`, { waitUntil: 'networkidle' });
   await testRoomPage.locator('#gameView').waitFor({ state: 'visible' });
+  const postDrawFixture = await testRoomPage.evaluate(async () => {
+    const post = async (path, body) => {
+      const response = await fetch(`/test_room/api/${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!response.ok) throw new Error(`Test fixture request failed: ${path}`);
+      return response.json();
+    };
+    let result = await post('reset', { playerCount: 4 });
+    const playerId = result.state.currentPlayerId;
+    const beforeIds = result.state.players.find(player => player.playerId === playerId).hand.map(card => card.id);
+    result = await post('cards/add', {
+      playerId,
+      card: { kind: 'number', color: 'red', number: 7 },
+      count: 1
+    });
+    const existingCard = result.state.players.find(player => player.playerId === playerId).hand
+      .find(card => !beforeIds.includes(card.id) && card.kind === 'number' && card.color === 'red' && card.number === 7);
+    await post('top', { card: { kind: 'number', color: 'red', number: 5 }, activeColor: 'red' });
+    await post('queue', { card: { kind: 'number', color: 'blue', number: 3 }, count: 1 });
+    send('state.sync');
+    return { existingCardId: existingCard.id };
+  });
+  await testRoomPage.waitForFunction(cardId =>
+    document.querySelector(`#hand .card[data-card-id="${cardId}"]`), postDrawFixture.existingCardId);
+  await testRoomPage.locator('#drawPile').click();
+  await testRoomPage.waitForFunction(() => eval('appState.room.game.hasDrawnThisTurn') === true);
+  const existingCard = testRoomPage.locator(`#hand .card[data-card-id="${postDrawFixture.existingCardId}"]`);
+  if (await existingCard.evaluate(element => element.classList.contains('is-unplayable'))) {
+    throw new Error('An existing legal hand card became unplayable after a normal draw.');
+  }
+  await existingCard.focus();
+  await testRoomPage.keyboard.press('Enter');
+  if (await testRoomPage.locator('#playCardButton').isDisabled()) {
+    throw new Error('The Play button stayed disabled for an existing legal card after drawing.');
+  }
+  await testRoomPage.locator('#passTurnButton').waitFor({ state: 'visible' });
+  await testRoomPage.screenshot({ path: path.join(output, 'post-draw-any-card-desktop.png') });
+  await testRoomPage.locator('#passTurnButton').click();
   await testRoomPage.locator('.opponent-avatar-button:not(:disabled)').first().click();
   await testRoomPage.locator('#socialMenu [data-social-kind="rose"]').click();
   await testRoomPage.locator('.social-flight, .social-impact').first().waitFor({ state: 'visible' });

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BoardGame.Domain;
 
 public enum MatchStatus
@@ -55,7 +57,10 @@ public sealed class UnoGame
     public int TurnSeconds { get; set; } = 45;
     public int PendingDrawCount { get; set; }
     public bool MustPlayAfterPenalty { get; set; }
-    public string? DrawnCardId { get; set; }
+    public bool HasDrawnThisTurn { get; set; }
+    [JsonPropertyName("drawnCardId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyDrawnCardId { get; set; }
     public List<string> UnoChallengeTargetPlayerIds { get; set; } = [];
     public EndMatchVote? EndVote { get; set; }
     public Dictionary<string, DateTimeOffset> EndRequestCooldownUntilUtc { get; set; } = [];
@@ -131,11 +136,6 @@ public sealed class UnoGame
             };
         }
 
-        if (DrawnCardId is not null && card.Id != DrawnCardId)
-        {
-            return false;
-        }
-
         if (card.Kind is CardKind.Wild or CardKind.WildDrawFour)
         {
             return true;
@@ -188,9 +188,10 @@ public sealed class UnoGame
         }
 
         var continuedAfterPenalty = MustPlayAfterPenalty;
-        var playedDrawnCard = DrawnCardId == card.Id;
+        var playedAfterNormalDraw = HasDrawnThisTurn;
         MustPlayAfterPenalty = false;
-        DrawnCardId = null;
+        HasDrawnThisTurn = false;
+        LegacyDrawnCardId = null;
         player.Hand.Remove(card);
         DiscardPile.Add(card);
         LastPlayedByPlayerId = player.PlayerId;
@@ -201,9 +202,9 @@ public sealed class UnoGame
         {
             events.Add("post_penalty_card_played");
         }
-        if (playedDrawnCard)
+        if (playedAfterNormalDraw)
         {
-            events.Add("drawn_card_played");
+            events.Add("post_draw_card_played");
         }
 
         UnoChallengeTargetPlayerIds.RemoveAll(candidate => candidate == player.PlayerId);
@@ -226,7 +227,8 @@ public sealed class UnoGame
             WinnerId = player.PlayerId;
             EndReason = "winner";
             PendingDrawCount = 0;
-            DrawnCardId = null;
+            HasDrawnThisTurn = false;
+            LegacyDrawnCardId = null;
             UnoChallengeTargetPlayerIds.Clear();
             EndVote = null;
             Version++;
@@ -390,7 +392,8 @@ public sealed class UnoGame
             EndReason = "vote";
             PendingDrawCount = 0;
             MustPlayAfterPenalty = false;
-            DrawnCardId = null;
+            HasDrawnThisTurn = false;
+            LegacyDrawnCardId = null;
             UnoChallengeTargetPlayerIds.Clear();
             EndVote = null;
             Version++;
@@ -455,10 +458,10 @@ public sealed class UnoGame
                 events.Add("post_penalty_play_declined");
                 events.Add("card_drawn");
             }
-            else if (DrawnCardId is not null)
+            else if (HasDrawnThisTurn)
             {
-                DrawnCardId = null;
-                events.Add("drawn_card_declined");
+                HasDrawnThisTurn = false;
+                events.Add("post_draw_passed");
             }
             else
             {
@@ -471,9 +474,9 @@ public sealed class UnoGame
             return new GameActionResult(true, Events: events);
         }
 
-        if (DrawnCardId is not null)
+        if (HasDrawnThisTurn)
         {
-            return GameActionResult.Fail("drawn_card_pending", "Play or pass the newly drawn card.");
+            return GameActionResult.Fail("post_draw_action_pending", "Play a legal card or pass this turn.");
         }
 
         var drawEvents = new List<string>();
@@ -483,15 +486,14 @@ public sealed class UnoGame
             drawEvents.Add("post_penalty_play_declined");
         }
 
-        var drawnCard = DrawOneCard(player, rng);
-        DrawnCardId = drawnCard.Id;
+        DrawOneCard(player, rng);
+        HasDrawnThisTurn = true;
         drawEvents.Add("card_drawn");
-        drawEvents.Add(CanPlay(drawnCard, player) ? "drawn_card_playable" : "drawn_card_unplayable");
         CompleteTurn(now);
         return new GameActionResult(true, Events: drawEvents);
     }
 
-    public GameActionResult PassDrawnCard(string playerId, DateTimeOffset? now = null)
+    public GameActionResult PassAfterDraw(string playerId, DateTimeOffset? now = null)
     {
         var turnError = ValidateTurn(playerId);
         if (turnError is not null)
@@ -499,15 +501,15 @@ public sealed class UnoGame
             return turnError;
         }
 
-        if (DrawnCardId is null)
+        if (!HasDrawnThisTurn)
         {
-            return GameActionResult.Fail("nothing_to_pass", "There is no newly drawn card to pass.");
+            return GameActionResult.Fail("nothing_to_pass", "You have not drawn a card this turn.");
         }
 
-        DrawnCardId = null;
+        HasDrawnThisTurn = false;
         AdvanceCurrentPlayer(1);
         CompleteTurn(now);
-        return GameActionResult.Ok("drawn_card_declined");
+        return GameActionResult.Ok("post_draw_passed");
     }
 
     public GameActionResult HandleTimeout(DateTimeOffset now, Random? random = null)
@@ -540,12 +542,8 @@ public sealed class UnoGame
         }
     }
 
-    private UnoCard DrawOneCard(UnoPlayer player, Random random)
-    {
-        var card = PopDrawCard(random);
-        player.Hand.Add(card);
-        return card;
-    }
+    private void DrawOneCard(UnoPlayer player, Random random) =>
+        player.Hand.Add(PopDrawCard(random));
 
     private UnoCard PopDrawCard(Random random)
     {

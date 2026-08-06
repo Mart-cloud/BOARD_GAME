@@ -167,7 +167,7 @@ public sealed record GameView(
     int DrawPileCount,
     int PendingDrawCount,
     bool MustPlayAfterPenalty,
-    string? DrawnCardId,
+    bool HasDrawnThisTurn,
     IReadOnlyList<string> PlayableCardIds,
     IReadOnlyList<string> UnoChallengeTargetPlayerIds,
     DateTimeOffset TurnDeadlineUtc,

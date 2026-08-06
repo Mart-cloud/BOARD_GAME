@@ -141,7 +141,7 @@ public static class SocketProtocol
                     GetBool(payload, "declareUno") ?? false,
                     GetLong(payload, "expectedVersion")),
                 "game.draw" => rooms.DrawCard(guest.PlayerId, GetLong(payload, "expectedVersion")),
-                "game.pass" => rooms.PassDrawnCard(guest.PlayerId, GetLong(payload, "expectedVersion")),
+                "game.pass" => rooms.PassAfterDraw(guest.PlayerId, GetLong(payload, "expectedVersion")),
                 "game.challengeUno" => rooms.ChallengeUno(
                     guest.PlayerId,
                     GetString(payload, "targetPlayerId"),
@@ -188,7 +188,7 @@ public static class SocketProtocol
 
             if (!string.IsNullOrWhiteSpace(result.RoomCode))
             {
-                var eventDistribution = GameEventVisibility.Split(result.Events, guest.PlayerId);
+                var eventDistribution = GameEventVisibility.Split(result.Events);
                 await hub.BroadcastRoomAsync(
                     result.RoomCode,
                     eventDistribution.PublicEvents,

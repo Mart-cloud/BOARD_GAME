@@ -7,19 +7,19 @@ var tests = new (string Name, Action Run)[]
     ("ten-player game deals safely", TenPlayerGameDealsSafely),
     ("empty draw pile is rebuilt immediately from discarded cards", DrawPileRebuildsImmediately),
     ("non-current player cannot act", NonCurrentPlayerCannotAct),
-    ("normal draw is optional and only the drawn card may be played", NormalDrawRestrictsPlay),
-    ("an unplayable drawn card waits for pass", UnplayableDrawWaitsForPass),
+    ("normal draw allows any playable card in hand", NormalDrawAllowsAnyPlayableCard),
+    ("a turn waits for play or pass after an unplayable draw", UnplayableDrawWaitsForPass),
     ("wild card requires a selected color", WildRequiresColor),
     ("wild draw four is always playable on a normal turn", WildDrawFourIsAlwaysPlayable),
     ("opening color allows wilds and matching action cards", OpeningColorAllowsWildsAndMatchingActions),
-    ("passing a drawn card restores every normal option for the next player", PassRestoresNextPlayerOptions),
+    ("passing after a draw restores every normal option for the next player", PassRestoresNextPlayerOptions),
     ("draw two stacks across colors", DrawTwoStacksAcrossColors),
     ("wild draw four stacks on draw two", WildDrawFourStacksOnDrawTwo),
     ("wild draw four blocks draw two but accepts another four", WildDrawFourStackRules),
     ("taking a draw penalty keeps the turn for one play", PenaltyDrawKeepsTurn),
     ("declining post-penalty play starts a normal draw choice", PostPenaltyDrawWaitsForChoice),
     ("timing out on a draw penalty draws only the accumulated penalty", PenaltyTimeoutEndsTurn),
-    ("timing out after a normal draw passes without drawing again", DrawnCardTimeoutEndsTurn),
+    ("timing out after a normal draw passes without drawing again", NormalDrawTimeoutEndsTurn),
     ("an action card cannot be played as the final card", ActionCardCannotFinish),
     ("a number card can be played as the final card", NumberCardCanFinish),
     ("missing UNO opens a challenge without automatic penalty", MissingUnoOpensChallenge),
@@ -111,12 +111,12 @@ static void NonCurrentPlayerCannotAct()
     Equal("not_your_turn", result.ErrorCode);
 }
 
-static void NormalDrawRestrictsPlay()
+static void NormalDrawAllowsAnyPlayableCard()
 {
     var game = ControlledGame();
     var player = game.Players[0];
     var playableInHand = new UnoCard("existing-red", CardKind.Number, CardColor.Red, 7);
-    var drawn = new UnoCard("drawn-red", CardKind.Number, CardColor.Red, 8);
+    var drawn = new UnoCard("drawn-blue", CardKind.Number, CardColor.Blue, 8);
     player.Hand = [playableInHand, new UnoCard("filler", CardKind.Number, CardColor.Green, 1)];
     game.DrawPile.Add(drawn);
     var before = player.Hand.Count;
@@ -125,13 +125,15 @@ static void NormalDrawRestrictsPlay()
     True(result.Success);
     Equal(before + 1, player.Hand.Count);
     Equal(player.PlayerId, game.CurrentPlayerId);
-    Equal(drawn.Id, game.DrawnCardId);
-    False(game.CanPlay(playableInHand, player));
-    True(game.CanPlay(drawn, player));
+    True(game.HasDrawnThisTurn);
+    True(game.CanPlay(playableInHand, player));
+    False(game.CanPlay(drawn, player));
 
-    True(game.PassDrawnCard(player.PlayerId).Success);
+    var play = game.PlayCard(player.PlayerId, playableInHand.Id, null, true);
+    True(play.Success);
+    True(play.Events!.Contains("post_draw_card_played"));
     Equal("player-2", game.CurrentPlayerId);
-    True(game.DrawnCardId is null);
+    False(game.HasDrawnThisTurn);
 }
 
 static void UnplayableDrawWaitsForPass()
@@ -143,10 +145,10 @@ static void UnplayableDrawWaitsForPass()
 
     True(game.DrawCard(player.PlayerId, random: new Random(3)).Success);
     Equal(player.PlayerId, game.CurrentPlayerId);
-    Equal(drawn.Id, game.DrawnCardId);
+    True(game.HasDrawnThisTurn);
     False(game.CanPlay(drawn, player));
     False(game.DrawCard(player.PlayerId).Success);
-    True(game.PassDrawnCard(player.PlayerId).Success);
+    True(game.PassAfterDraw(player.PlayerId).Success);
     Equal("player-2", game.CurrentPlayerId);
 }
 
@@ -219,9 +221,9 @@ static void PassRestoresNextPlayerOptions()
     game.DrawPile.Add(new UnoCard("unplayable-draw", CardKind.Number, CardColor.Red, 8));
 
     True(game.DrawCard(first.PlayerId, random: new Random(32)).Success);
-    True(game.PassDrawnCard(first.PlayerId).Success);
+    True(game.PassAfterDraw(first.PlayerId).Success);
     Equal(second.PlayerId, game.CurrentPlayerId);
-    True(game.DrawnCardId is null);
+    False(game.HasDrawnThisTurn);
     True(nextOptions.All(card => game.CanPlay(card, second)));
 }
 
@@ -312,7 +314,8 @@ static void PostPenaltyDrawWaitsForChoice()
     var game = ControlledGame();
     var plusTwo = new UnoCard("plus-two", CardKind.DrawTwo, CardColor.Red);
     game.Players[0].Hand = [plusTwo, new UnoCard("first-filler", CardKind.Number, CardColor.Green, 1)];
-    game.Players[1].Hand = [new UnoCard("second-filler", CardKind.Number, CardColor.Blue, 7)];
+    var existingPlayable = new UnoCard("existing-red", CardKind.Number, CardColor.Red, 7);
+    game.Players[1].Hand = [existingPlayable];
 
     True(game.PlayCard("player-1", plusTwo.Id, null, true).Success);
     var before = game.Players[1].Hand.Count;
@@ -325,12 +328,12 @@ static void PostPenaltyDrawWaitsForChoice()
     True(game.DrawCard("player-2", random: new Random(6)).Success);
     Equal(before + 3, game.Players[1].Hand.Count);
     False(game.MustPlayAfterPenalty);
-    Equal(ordinaryDraw.Id, game.DrawnCardId);
+    True(game.HasDrawnThisTurn);
     Equal("player-2", game.CurrentPlayerId);
-    False(game.CanPlay(game.Players[1].Hand[0], game.Players[1]));
+    True(game.CanPlay(existingPlayable, game.Players[1]));
     False(game.CanPlay(ordinaryDraw, game.Players[1]));
 
-    True(game.PassDrawnCard("player-2").Success);
+    True(game.PassAfterDraw("player-2").Success);
     Equal("player-3", game.CurrentPlayerId);
 }
 
@@ -351,7 +354,7 @@ static void PenaltyTimeoutEndsTurn()
     Equal("player-3", game.CurrentPlayerId);
 }
 
-static void DrawnCardTimeoutEndsTurn()
+static void NormalDrawTimeoutEndsTurn()
 {
     var game = ControlledGame();
     var now = DateTimeOffset.Parse("2026-01-01T00:01:00Z");
@@ -362,7 +365,7 @@ static void DrawnCardTimeoutEndsTurn()
     var afterDraw = game.Players[0].Hand.Count;
     True(game.HandleTimeout(now, new Random(9)).Success);
     Equal(afterDraw, game.Players[0].Hand.Count);
-    True(game.DrawnCardId is null);
+    False(game.HasDrawnThisTurn);
     Equal("player-2", game.CurrentPlayerId);
 }
 
@@ -374,7 +377,7 @@ static UnoGame ControlledGame()
     game.CurrentPlayerIndex = 0;
     game.PendingDrawCount = 0;
     game.MustPlayAfterPenalty = false;
-    game.DrawnCardId = null;
+    game.HasDrawnThisTurn = false;
     foreach (var player in game.Players)
     {
         player.Hand.Clear();
@@ -645,19 +648,19 @@ static void AutomatedMatchFinishes()
     while (game.Status == MatchStatus.Playing && actions++ < 20_000)
     {
         var player = game.Players[game.CurrentPlayerIndex];
-        if (game.DrawnCardId is not null)
+        if (game.HasDrawnThisTurn)
         {
-            var drawn = player.Hand.First(card => card.Id == game.DrawnCardId);
-            if (!game.CanPlay(drawn, player))
+            var playableAfterDraw = player.Hand.FirstOrDefault(card => game.CanPlay(card, player));
+            if (playableAfterDraw is null)
             {
-                True(game.PassDrawnCard(player.PlayerId).Success);
+                True(game.PassAfterDraw(player.PlayerId).Success);
                 continue;
             }
 
-            var drawnColor = drawn.Kind is CardKind.Wild or CardKind.WildDrawFour
+            var drawnColor = playableAfterDraw.Kind is CardKind.Wild or CardKind.WildDrawFour
                 ? CardColor.Blue
                 : (CardColor?)null;
-            True(game.PlayCard(player.PlayerId, drawn.Id, drawnColor, true, random: random).Success);
+            True(game.PlayCard(player.PlayerId, playableAfterDraw.Id, drawnColor, true, random: random).Success);
             continue;
         }
 
