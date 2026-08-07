@@ -4,6 +4,7 @@ using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<FileStore>();
+builder.Services.AddSingleton<RoomCodeRegistry>();
 builder.Services.AddSingleton<IdentityService>();
 builder.Services.AddSingleton<RoomService>();
 builder.Services.AddSingleton<SocketHub>();
@@ -22,7 +23,6 @@ app.Use(async (context, next) =>
     });
     await next();
 });
-app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
     OnPrepareResponse = context =>
@@ -37,12 +37,34 @@ app.UseWebSockets(new WebSocketOptions
     KeepAliveInterval = TimeSpan.FromSeconds(20)
 });
 
+app.MapGet("/", (IWebHostEnvironment environment) => Results.File(
+    Path.Combine(environment.WebRootPath, "lobby.html"),
+    "text/html; charset=utf-8"));
+
+app.MapGet("/uno", (IWebHostEnvironment environment) => Results.File(
+    Path.Combine(environment.WebRootPath, "index.html"),
+    "text/html; charset=utf-8"));
+
+app.MapGet("/api/rooms/{roomCode}", (string roomCode, RoomCodeRegistry roomCodes) =>
+{
+    var gameType = roomCodes.GetGameType(roomCode);
+    var gamePath = gameType is null ? null : GameTypeIds.GetRoute(gameType);
+    return gameType is null || gamePath is null
+        ? Results.NotFound(new { code = "room_not_found", message = "没有找到这个房间。" })
+        : Results.Ok(new
+        {
+            roomCode = roomCode.Trim().ToUpperInvariant(),
+            gameType,
+            gamePath
+        });
+});
+
 app.MapGet("/api/health", () => Results.Ok(new
 {
     status = "ok",
     serverTimeUtc = DateTimeOffset.UtcNow,
     protocolVersion = 1,
-    webClientVersion = "20260807.2"
+    webClientVersion = "20260808.1"
 }));
 
 app.MapGet("/api/monitor/{accessKey}", (
@@ -217,7 +239,7 @@ app.MapPost("/api/guest", async (GuestRequest request, IdentityService identitie
         guest.Name,
         guest.AvatarId,
         protocolVersion = 1,
-        webClientVersion = "20260807.2"
+        webClientVersion = "20260808.1"
     });
 });
 
@@ -249,7 +271,7 @@ app.Map("/ws", async context =>
 
 app.MapTestRoomEndpoints();
 
-app.MapFallbackToFile("index.html");
+app.MapFallback(() => Results.Redirect("/"));
 app.Run();
 
 static bool IsMonitorKey(string suppliedKey, IConfiguration configuration)

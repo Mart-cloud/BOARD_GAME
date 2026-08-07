@@ -7,18 +7,19 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="好友牌局">
-  <title>好友牌局</title>
+  <title>UNO - 好友牌局</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/assets/app-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/assets/app-icon.svg">
-  <link rel="stylesheet" href="/styles.css?v=20260807.2">
+  <link rel="stylesheet" href="/styles.css?v=20260808.1">
 </head>
 <body>
   <div id="app">
     <header class="app-bar">
       <button id="brandButton" class="brand" type="button" aria-label="返回大厅">
+        <span class="brand-back" aria-hidden="true">←</span>
         <img src="/assets/app-icon.svg" alt="">
-        <span>好友牌局</span>
+        <span class="brand-copy"><strong>UNO</strong><small>返回游戏大厅</small></span>
       </button>
       <div class="app-actions">
         <span id="connectionState" class="connection is-offline">
@@ -34,13 +35,13 @@
     <main>
       <section id="bootView" class="view boot-view">
         <div class="loading-mark"><span></span><span></span><span></span><span></span></div>
-        <p>正在准备牌桌</p>
+        <p>正在准备 UNO 牌桌</p>
       </section>
 
       <section id="homeView" class="view home-view" hidden>
         <div class="home-copy">
           <p class="eyebrow">PRIVATE GAME NIGHT</p>
-          <h1>今晚，开一桌。</h1>
+          <h1>今晚，来一局 UNO。</h1>
           <p>创建房间，把六位房间码发给朋友，Windows、Android 和 iPhone 都能直接加入。</p>
           <div class="rule-strip" aria-label="当前游戏规则">
             <span>UNO</span><span>2-10 人</span><span>自由换座</span><span>+2 / +4 累计</span>
@@ -63,17 +64,16 @@
             <button id="createRoomButton" class="primary-button" type="button">创建房间</button>
           </section>
 
-          <section class="action-panel join-panel">
+          <section class="action-panel rules-panel" aria-labelledby="unoRulesTitle">
             <div>
-              <p class="panel-kicker">已有房间码</p>
-              <h2>加入朋友的牌局</h2>
-              <p>输入房主分享的六位代码。</p>
+              <p class="panel-kicker">朋友规则</p>
+              <h2 id="unoRulesTitle">开局前快速看一眼</h2>
             </div>
-            <form id="joinForm">
-              <label class="field-label" for="roomCode">房间码</label>
-              <input id="roomCode" class="room-code-input" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123" required>
-              <button class="secondary-button" type="submit">加入房间</button>
-            </form>
+            <ol class="rules-list">
+              <li><span>01</span><p><strong>颜色、数字或功能相同即可出牌</strong><small>万能牌不受当前颜色限制，并由出牌者指定新颜色。</small></p></li>
+              <li><span>02</span><p><strong>罚牌可以继续累计</strong><small>+2 可接任意颜色的 +2 或 +4；+4 只能继续接 +4。</small></p></li>
+              <li><span>03</span><p><strong>最后一张必须是数字牌</strong><small>只剩一张牌时记得声明 UNO，否则可能被其他玩家质疑。</small></p></li>
+            </ol>
           </section>
         </div>
       </section>
@@ -184,35 +184,6 @@
 
     <div id="toastRegion" class="toast-region" aria-live="polite"></div>
 
-    <dialog id="identityDialog" class="dialog identity-dialog">
-      <form id="identityForm" method="dialog">
-        <img src="/assets/app-icon.svg" alt="">
-        <p class="eyebrow">PLAYER IDENTITY</p>
-        <h2>先取一个名字</h2>
-        <p>这个名字会显示在朋友的牌桌上。</p>
-        <label class="field-label" for="nameInput">昵称</label>
-        <input id="nameInput" maxlength="20" autocomplete="nickname" placeholder="例如：小明" required>
-        <span class="field-label">头像</span>
-        <div id="identityAvatarPicker" class="avatar-picker" role="radiogroup" aria-label="选择头像"></div>
-        <button class="primary-button" type="submit">进入大厅</button>
-      </form>
-    </dialog>
-
-    <dialog id="profileDialog" class="dialog profile-dialog">
-      <div class="dialog-header">
-        <div><p class="eyebrow">PLAYER</p><h2>玩家设置</h2></div>
-        <button class="icon-button" data-close-dialog type="button" aria-label="关闭">×</button>
-      </div>
-      <form id="renameForm">
-        <label class="field-label" for="renameInput">昵称</label>
-        <input id="renameInput" maxlength="20" required>
-        <span class="field-label">头像</span>
-        <div id="profileAvatarPicker" class="avatar-picker" role="radiogroup" aria-label="更换头像"></div>
-        <button class="secondary-button" type="submit">更新资料</button>
-      </form>
-      <button id="newIdentityButton" class="text-button danger" type="button">创建新的游客身份</button>
-    </dialog>
-
     <dialog id="colorDialog" class="dialog color-dialog">
       <div class="dialog-header">
         <div><p class="eyebrow">WILD CARD</p><h2>选择颜色</h2></div>
@@ -260,6 +231,6 @@
       </div>
     </dialog>
   </div>
-  <script src="/app.js?v=20260807.2" defer></script>
+  <script src="/app.js?v=20260808.1" defer></script>
 </body>
 </html>

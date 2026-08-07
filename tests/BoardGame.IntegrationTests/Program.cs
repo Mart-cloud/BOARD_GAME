@@ -21,6 +21,8 @@ AdministratorEndsActiveMatchWithoutDeletingRoom();
 Console.WriteLine("PASS  administrator ends an active match without deleting its room");
 NewAvatarIdsAreAccepted();
 Console.WriteLine("PASS  new animal avatars are accepted by the server catalog");
+GlobalRoomCodesDoNotCollideAcrossGames();
+Console.WriteLine("PASS  room codes remain globally unique across game types and restarts");
 
 var baseUrl = args.FirstOrDefault() ?? "http://127.0.0.1:5080";
 var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
@@ -31,13 +33,32 @@ using (var shellResponse = await http.GetAsync("/"))
     shellResponse.EnsureSuccessStatusCode();
     var shell = await shellResponse.Content.ReadAsStringAsync();
     if (shellResponse.Headers.CacheControl?.NoStore != true ||
-        !shell.Contains("/styles.css?v=20260807.2", StringComparison.Ordinal) ||
-        !shell.Contains("/app.js?v=20260807.2", StringComparison.Ordinal))
+        !shell.Contains("/lobby.css?v=20260808.1", StringComparison.Ordinal) ||
+        !shell.Contains("/lobby.js?v=20260808.1", StringComparison.Ordinal) ||
+        !shell.Contains("href=\"/uno\"", StringComparison.Ordinal) ||
+        !shell.Contains("id=\"lobbyJoinForm\"", StringComparison.Ordinal) ||
+        !shell.Contains("id=\"lobbyIdentityDialog\"", StringComparison.Ordinal))
     {
-        throw new InvalidOperationException("The Web shell was cacheable or referenced unversioned assets.");
+        throw new InvalidOperationException("The game lobby was cacheable or referenced unversioned assets.");
     }
 }
-Console.WriteLine("PASS  Web shell disables stale caches and references versioned assets");
+Console.WriteLine("PASS  game lobby disables stale caches and links to UNO");
+
+using (var unoResponse = await http.GetAsync("/uno"))
+{
+    unoResponse.EnsureSuccessStatusCode();
+    var unoShell = await unoResponse.Content.ReadAsStringAsync();
+    if (unoResponse.Headers.CacheControl?.NoStore != true ||
+        !unoShell.Contains("/styles.css?v=20260808.1", StringComparison.Ordinal) ||
+        !unoShell.Contains("/app.js?v=20260808.1", StringComparison.Ordinal) ||
+        !unoShell.Contains("id=\"unoRulesTitle\"", StringComparison.Ordinal) ||
+        unoShell.Contains("id=\"joinForm\"", StringComparison.Ordinal) ||
+        unoShell.Contains("id=\"identityDialog\"", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("The UNO Web shell was cacheable or referenced unversioned assets.");
+    }
+}
+Console.WriteLine("PASS  UNO Web shell disables stale caches and references versioned assets");
 
 await RapidRefreshKeepsLatestConnectionInRoomAsync(http, baseUrl, suffix);
 Console.WriteLine("PASS  rapid refresh keeps the latest connection in its room");
@@ -75,6 +96,19 @@ if (hostRoom.GetProperty("payload").GetProperty("maxPlayers").GetInt32() != 10 |
     throw new InvalidOperationException("Ten-player capacity or host avatar was not preserved.");
 }
 Console.WriteLine($"PASS  created room {roomCode}");
+
+using (var roomLookupResponse = await http.GetAsync($"/api/rooms/{roomCode}"))
+{
+    roomLookupResponse.EnsureSuccessStatusCode();
+    using var roomLookup = JsonDocument.Parse(await roomLookupResponse.Content.ReadAsStringAsync());
+    if (roomLookup.RootElement.GetProperty("roomCode").GetString() != roomCode ||
+        roomLookup.RootElement.GetProperty("gameType").GetString() != GameTypeIds.Uno ||
+        roomLookup.RootElement.GetProperty("gamePath").GetString() != "/uno")
+    {
+        throw new InvalidOperationException("The global room lookup did not resolve the UNO route.");
+    }
+}
+Console.WriteLine("PASS  global room lookup resolves the room to UNO");
 
 await guest.SendAsync("room.join", new { code = roomCode });
 var joined = await guest.ExpectAsync(
@@ -273,7 +307,7 @@ static bool HasClockMetadata(JsonElement root) =>
     serverTime.ValueKind == JsonValueKind.String &&
     DateTimeOffset.TryParse(serverTime.GetString(), out _) &&
     root.TryGetProperty("webClientVersion", out var version) &&
-    version.GetString() == "20260807.2";
+    version.GetString() == "20260808.1";
 
 static HashSet<string> EventNames(JsonElement root) =>
     root.TryGetProperty("events", out var events) && events.ValueKind == JsonValueKind.Array
@@ -464,6 +498,56 @@ static void NewAvatarIdsAreAccepted()
     }
 }
 
+static void GlobalRoomCodesDoNotCollideAcrossGames()
+{
+    var contentRoot = Path.Combine(AppContext.BaseDirectory, $"room-code-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(contentRoot);
+    try
+    {
+        var store = new FileStore(new TestWebHostEnvironment(contentRoot));
+        var registry = new RoomCodeRegistry(store);
+        const string existingUnoCode = "ABC234";
+        registry.RegisterExisting(existingUnoCode, GameTypeIds.Uno);
+
+        var restartedRegistry = new RoomCodeRegistry(store);
+        if (restartedRegistry.GetGameType(existingUnoCode) != GameTypeIds.Uno)
+        {
+            throw new InvalidOperationException("The UNO room-code reservation was not restored after restart.");
+        }
+
+        try
+        {
+            restartedRegistry.RegisterExisting(existingUnoCode, GameTypeIds.Gomoku);
+            throw new InvalidOperationException("A Gomoku room reused an existing UNO room code.");
+        }
+        catch (InvalidOperationException exception) when (
+            exception.Message.Contains("already reserved", StringComparison.Ordinal))
+        {
+        }
+
+        var allocatedCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { existingUnoCode };
+        foreach (var gameTypeId in Enumerable.Range(0, 100)
+                     .Select(index => index % 2 == 0 ? GameTypeIds.Uno : GameTypeIds.Gomoku))
+        {
+            if (!allocatedCodes.Add(restartedRegistry.Allocate(gameTypeId)))
+            {
+                throw new InvalidOperationException("The global room-code registry allocated a duplicate code.");
+            }
+        }
+
+        restartedRegistry.Release(existingUnoCode, GameTypeIds.Uno);
+        restartedRegistry.RegisterExisting(existingUnoCode, GameTypeIds.Gomoku);
+        if (new RoomCodeRegistry(store).GetGameType(existingUnoCode) != GameTypeIds.Gomoku)
+        {
+            throw new InvalidOperationException("A released room code was not reassigned persistently.");
+        }
+    }
+    finally
+    {
+        Directory.Delete(contentRoot, recursive: true);
+    }
+}
+
 static void RoomIdleMaintenanceClosesRoom()
 {
     var contentRoot = Path.Combine(AppContext.BaseDirectory, $"idle-room-test-{Guid.NewGuid():N}");
@@ -478,7 +562,12 @@ static void RoomIdleMaintenanceClosesRoom()
                 ["Game:RoomIdleMinutes"] = "10"
             })
             .Build();
-        var rooms = new RoomService(store, configuration, NullLogger<RoomService>.Instance);
+        var roomCodes = new RoomCodeRegistry(store);
+        var rooms = new RoomService(
+            store,
+            roomCodes,
+            configuration,
+            NullLogger<RoomService>.Instance);
         var guest = new BoardGame.Server.GuestIdentity
         {
             PlayerId = "idle-player",
@@ -503,9 +592,10 @@ static void RoomIdleMaintenanceClosesRoom()
         var expired = rooms.ProcessMaintenance(activity.AddMinutes(11));
         if (expired.ClosedRooms.Count != 1 ||
             expired.ClosedRooms[0].RoomCode != created.RoomCode ||
-            rooms.GetRoomCode(guest.PlayerId) is not null)
+            rooms.GetRoomCode(guest.PlayerId) is not null ||
+            roomCodes.GetGameType(created.RoomCode) is not null)
         {
-            throw new InvalidOperationException("Idle room was not closed after ten minutes.");
+            throw new InvalidOperationException("Idle room or its global room-code reservation was not released.");
         }
     }
     finally
@@ -520,8 +610,10 @@ static void SocialInteractionsValidateKindsAndCooldown()
     Directory.CreateDirectory(contentRoot);
     try
     {
+        var store = new FileStore(new TestWebHostEnvironment(contentRoot));
         var rooms = new RoomService(
-            new FileStore(new TestWebHostEnvironment(contentRoot)),
+            store,
+            new RoomCodeRegistry(store),
             new ConfigurationBuilder().Build(),
             NullLogger<RoomService>.Instance);
         var host = new BoardGame.Server.GuestIdentity
@@ -612,8 +704,10 @@ static void DisconnectedPlayersDoNotBlockEndVote()
     Directory.CreateDirectory(contentRoot);
     try
     {
+        var store = new FileStore(new TestWebHostEnvironment(contentRoot));
         var rooms = new RoomService(
-            new FileStore(new TestWebHostEnvironment(contentRoot)),
+            store,
+            new RoomCodeRegistry(store),
             new ConfigurationBuilder().Build(),
             NullLogger<RoomService>.Instance);
 
@@ -716,8 +810,10 @@ static void AdministratorEndsActiveMatchWithoutDeletingRoom()
     Directory.CreateDirectory(contentRoot);
     try
     {
+        var store = new FileStore(new TestWebHostEnvironment(contentRoot));
         var rooms = new RoomService(
-            new FileStore(new TestWebHostEnvironment(contentRoot)),
+            store,
+            new RoomCodeRegistry(store),
             new ConfigurationBuilder().Build(),
             NullLogger<RoomService>.Instance);
         var players = Enumerable.Range(1, 2)

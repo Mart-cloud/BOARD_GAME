@@ -59,6 +59,10 @@ button:focus-visible, input:focus-visible {
 
 .brand { gap: 10px; padding: 8px 0; font-weight: 800; font-size: 18px; }
 .brand img { width: 34px; height: 34px; }
+.brand-back { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 4px; color: var(--yellow); font-size: 18px; }
+.brand-copy { display: grid; gap: 1px; text-align: left; }
+.brand-copy strong { font-size: 15px; line-height: 1; }
+.brand-copy small { color: var(--muted); font-size: 9px; font-weight: 600; }
 .app-actions { display: flex; align-items: center; gap: 18px; }
 
 .connection {
@@ -131,11 +135,17 @@ button:focus-visible, input:focus-visible {
 .action-panel { min-height: 330px; padding: clamp(24px, 4vw, 42px); display: flex; flex-direction: column; }
 .action-panel + .action-panel { border-left: 1px solid var(--line); }
 .create-panel { background: #20242b; }
-.join-panel { background: #191c22; }
+.rules-panel { background: #181b20; }
 .panel-kicker { color: var(--accent); font-size: 12px; font-weight: 800; margin: 0 0 8px; }
 .action-panel h2 { margin: 0 0 8px; font-size: clamp(22px, 3vw, 30px); }
 .action-panel p { color: var(--muted); margin: 0; line-height: 1.5; }
 .action-panel > .field-label, .action-panel form { margin-top: auto; }
+.rules-list { display: grid; gap: 0; margin: 24px 0 0; padding: 0; list-style: none; }
+.rules-list li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding: 15px 0; border-top: 1px solid var(--line); }
+.rules-list li > span { color: var(--yellow); font-size: 11px; font-weight: 900; }
+.rules-list p { display: grid; gap: 5px; margin: 0; }
+.rules-list strong { color: var(--text); font-size: 13px; }
+.rules-list small { color: var(--muted); font-size: 11px; line-height: 1.55; }
 
 .field-label { display: block; color: #c7cad2; font-size: 12px; font-weight: 700; margin-bottom: 9px; }
 .number-stepper { display: grid; grid-template-columns: 52px 1fr 52px; margin-bottom: 16px; border: 1px solid var(--line); }
@@ -160,8 +170,6 @@ button:focus-visible, input:focus-visible {
 .primary-button:disabled, .secondary-button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
 .compact { min-height: 40px; padding: 0 24px; }
 
-.join-panel form { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px; }
-.join-panel form .field-label { grid-column: 1 / -1; margin: 0; }
 input {
   height: 48px;
   width: 100%;
@@ -171,7 +179,6 @@ input {
   color: var(--text);
   padding: 0 14px;
 }
-.room-code-input { text-transform: uppercase; font-size: 21px; font-weight: 800; letter-spacing: 0; }
 
 .room-view { max-width: 1180px; margin: 0 auto; padding: clamp(36px, 7vh, 74px) clamp(18px, 4vw, 48px); }
 .room-heading { display: flex; align-items: end; justify-content: space-between; gap: 30px; margin-bottom: 48px; }
@@ -741,23 +748,6 @@ input {
 .dialog p:not(.eyebrow) { color: var(--muted); line-height: 1.5; }
 .dialog-header { display: flex; justify-content: space-between; align-items: start; margin-bottom: 24px; }
 .icon-button { width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--muted); font-size: 25px; line-height: 1; cursor: pointer; }
-.identity-dialog { width: min(560px, calc(100vw - 28px)); max-height: min(760px, 92dvh); overflow-y: auto; text-align: center; }
-.identity-dialog > form > img { width: 54px; height: 54px; margin-bottom: 12px; }
-.identity-dialog .field-label { text-align: left; margin-top: 16px; }
-.identity-dialog input { margin-bottom: 8px; }
-.identity-dialog .primary-button { width: 100%; }
-.profile-dialog { width: min(540px, calc(100vw - 28px)); max-height: 88dvh; overflow-y: auto; }
-.profile-dialog form { display: block; }
-.profile-dialog form .field-label { margin-top: 14px; }
-.profile-dialog form .secondary-button { width: 100%; }
-.profile-dialog > .text-button { margin-top: 20px; width: 100%; border-top: 1px solid var(--line); }
-.avatar-picker { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 7px; margin: 0 0 18px; }
-.avatar-option { position: relative; display: grid; place-items: center; min-width: 0; aspect-ratio: 1; border: 1px solid #484e5b; border-radius: 4px; background: #12151a; cursor: pointer; }
-.avatar-option input { position: absolute; opacity: 0; pointer-events: none; }
-.avatar-option img { width: 82%; height: 82%; image-rendering: pixelated; pointer-events: none; }
-.avatar-option:hover { border-color: #9199a8; }
-.avatar-option:has(input:checked) { border-color: var(--yellow); background: #302c1d; box-shadow: 0 0 0 2px rgb(242 200 75 / 22%); }
-.avatar-option:has(input:focus-visible) { outline: 3px solid rgb(242 200 75 / 55%); outline-offset: 2px; }
 .color-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .color-options button { height: 68px; border: 1px solid var(--line); background: #222630; border-radius: 4px; display: flex; align-items: center; gap: 12px; padding: 0 16px; cursor: pointer; }
 .color-options i { width: 27px; height: 27px; border-radius: 50%; }
@@ -893,15 +883,13 @@ input {
   .dialog { width: auto; max-width: none; margin-left: 12px; margin-right: 12px; padding: 24px 18px; }
   .result-actions { grid-template-columns: 1fr; }
   .app-bar { height: calc(58px + env(safe-area-inset-top)); }
-  .brand span, .profile-button strong, .connection span { display: none; }
+  .brand-copy, .profile-button strong, .connection span { display: none; }
   .view { min-height: calc(100dvh - 58px - env(safe-area-inset-top)); }
   .home-view { padding-top: 42px; }
   .home-copy h1 { font-size: 44px; }
   .home-actions { grid-template-columns: 1fr; }
   .action-panel { min-height: 300px; }
   .action-panel + .action-panel { border-left: 0; border-top: 1px solid var(--line); }
-  .join-panel form { grid-template-columns: 1fr; }
-  .join-panel form .field-label { grid-column: auto; }
   .room-heading { align-items: start; flex-direction: column; margin-bottom: 30px; }
   .room-code-block { text-align: left; }
   .room-layout { grid-template-columns: 1fr; gap: 30px; }
@@ -946,7 +934,6 @@ input {
   .player-action-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .player-action-row p { font-size: 10px; }
   .player-action-row .compact { min-height: 36px; padding: 0 12px; }
-  .avatar-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (max-height: 660px) and (orientation: landscape) {

@@ -64,8 +64,8 @@ public static class TestRoomEndpoints
             File.GetLastWriteTimeUtc(Path.Combine(environment.WebRootPath, "styles.css")).Ticks,
             File.GetLastWriteTimeUtc(Path.Combine(environment.WebRootPath, "app.js")).Ticks);
         html = html
-            .Replace("href=\"/styles.css?v=20260807.2\"", $"href=\"/styles.css?v={assetVersion}\"", StringComparison.Ordinal)
-            .Replace("src=\"/app.js?v=20260807.2\"", $"src=\"/app.js?v={assetVersion}\"", StringComparison.Ordinal)
+            .Replace("href=\"/styles.css?v=20260808.1\"", $"href=\"/styles.css?v={assetVersion}\"", StringComparison.Ordinal)
+            .Replace("src=\"/app.js?v=20260808.1\"", $"src=\"/app.js?v={assetVersion}\"", StringComparison.Ordinal)
             .Replace(
                 "</head>",
                 "  <meta name=\"robots\" content=\"noindex,nofollow,noarchive\">\n" +

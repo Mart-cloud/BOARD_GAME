@@ -4,18 +4,23 @@ namespace BoardGame.Server;
 
 public sealed class RoomService
 {
-    private const string RoomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private readonly Dictionary<string, RoomState> _rooms = new(StringComparer.OrdinalIgnoreCase);
     private readonly SocialInteractionRateLimiter _socialInteractionRateLimiter = new();
     private readonly object _gate = new();
     private readonly FileStore _store;
+    private readonly RoomCodeRegistry _roomCodes;
     private readonly ILogger<RoomService> _logger;
     private readonly int _turnSeconds;
     private readonly TimeSpan _roomIdleTimeout;
 
-    public RoomService(FileStore store, IConfiguration configuration, ILogger<RoomService> logger)
+    public RoomService(
+        FileStore store,
+        RoomCodeRegistry roomCodes,
+        IConfiguration configuration,
+        ILogger<RoomService> logger)
     {
         _store = store;
+        _roomCodes = roomCodes;
         _logger = logger;
         _turnSeconds = Math.Clamp(configuration.GetValue("Game:TurnSeconds", 45), 15, 180);
         _roomIdleTimeout = TimeSpan.FromMinutes(Math.Clamp(
@@ -25,6 +30,7 @@ public sealed class RoomService
 
         foreach (var room in store.LoadRooms())
         {
+            _roomCodes.RegisterExisting(room.Code, GameTypeIds.Uno);
             room.MaxPlayers = Math.Clamp(room.MaxPlayers, 2, 10);
             NormalizeSeats(room);
             if (room.Game is not null)
@@ -68,7 +74,7 @@ public sealed class RoomService
                 return ServiceResult.Fail("already_in_room", "请先离开当前房间。");
             }
 
-            var roomCode = GenerateCodeUnsafe();
+            var roomCode = _roomCodes.Allocate(GameTypeIds.Uno);
             var now = DateTimeOffset.UtcNow;
             var room = new RoomState
             {
@@ -83,8 +89,17 @@ public sealed class RoomService
                     NewRoomPlayer(guest, connected: true, seatIndex: 0)
                 ]
             };
-            _rooms[roomCode] = room;
-            _store.SaveRoom(room);
+            try
+            {
+                _rooms[roomCode] = room;
+                _store.SaveRoom(room);
+            }
+            catch
+            {
+                _rooms.Remove(roomCode);
+                _roomCodes.Release(roomCode, GameTypeIds.Uno);
+                throw;
+            }
             _logger.LogInformation("Player {PlayerId} created room {RoomCode}", guest.PlayerId, roomCode);
             return ServiceResult.Ok(roomCode);
         }
@@ -558,6 +573,7 @@ public sealed class RoomService
             {
                 _rooms.Remove(room.Code);
                 _store.DeleteRoom(room.Code);
+                _roomCodes.Release(room.Code, GameTypeIds.Uno);
             }
             else
             {
@@ -819,6 +835,7 @@ public sealed class RoomService
             {
                 _rooms.Remove(closedRoom.RoomCode);
                 _store.DeleteRoom(closedRoom.RoomCode);
+                _roomCodes.Release(closedRoom.RoomCode, GameTypeIds.Uno);
                 _logger.LogInformation(
                     "Closed room {RoomCode} after {IdleMinutes} minutes without player activity",
                     closedRoom.RoomCode,
@@ -1000,22 +1017,6 @@ public sealed class RoomService
             room.LastPlayerActivityUtc = now;
         }
         _store.SaveRoom(room);
-    }
-
-    private string GenerateCodeUnsafe()
-    {
-        for (var attempt = 0; attempt < 100; attempt++)
-        {
-            var code = new string(Enumerable.Range(0, 6)
-                .Select(_ => RoomAlphabet[Random.Shared.Next(RoomAlphabet.Length)])
-                .ToArray());
-            if (!_rooms.ContainsKey(code))
-            {
-                return code;
-            }
-        }
-
-        throw new InvalidOperationException("Unable to generate a unique room code.");
     }
 
     private static RoomPlayer NewRoomPlayer(GuestIdentity guest, bool connected, int seatIndex) => new()

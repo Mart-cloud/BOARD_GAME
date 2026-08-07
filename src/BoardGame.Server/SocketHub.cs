@@ -111,7 +111,7 @@ public sealed class SocketHub
                 {
                     type = "room.snapshot",
                     serverTimeUtc = DateTimeOffset.UtcNow,
-                    webClientVersion = "20260807.2",
+                    webClientVersion = "20260808.1",
                     payload = view,
                     events = viewerEvents
                 }, cancellationToken);

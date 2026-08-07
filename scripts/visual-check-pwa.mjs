@@ -45,7 +45,7 @@ await command('Emulation.setDeviceMetricsOverride', {
   deviceScaleFactor: 1,
   mobile: false
 });
-await command('Page.navigate', { url: 'http://127.0.0.1:5080/' });
+await command('Page.navigate', { url: 'http://127.0.0.1:5080/uno' });
 await new Promise(resolve => setTimeout(resolve, 1200));
 await evaluate(`(async () => {
   const identity = await fetch('/api/guest', {

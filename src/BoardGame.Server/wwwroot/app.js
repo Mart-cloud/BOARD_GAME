@@ -3,15 +3,13 @@
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const testAdapter = globalThis.boardGameTestAdapter || null;
-const WEB_CLIENT_VERSION = '20260807.2';
-
-const AVATARS = [
-  ['snake', '蛇'], ['crab', '螃蟹'], ['horse', '马'], ['donkey', '驴'],
-  ['camel', '骆驼'], ['crocodile', '鳄鱼'], ['shark', '鲨鱼'], ['cat', '猫'],
-  ['dog', '狗'], ['butterfly', '蝴蝶'], ['sheep', '羊'], ['cow', '牛'],
-  ['elephant', '大象'], ['tiger', '老虎'], ['zebra', '斑马'], ['gorilla', '猩猩'],
-  ['capybara', '卡皮巴拉（水豚）'], ['penguin', '企鹅'], ['rabbit', '兔子'], ['cockroach', '蟑螂']
-];
+const WEB_CLIENT_VERSION = '20260808.1';
+let pendingJoinCode = new URLSearchParams(location.search).get('join')
+  ?.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6) || null;
+const AVATAR_IDS = new Set([
+  'snake', 'crab', 'horse', 'donkey', 'camel', 'crocodile', 'shark', 'cat', 'dog', 'butterfly',
+  'sheep', 'cow', 'elephant', 'tiger', 'zebra', 'gorilla', 'capybara', 'penguin', 'rabbit', 'cockroach'
+]);
 
 const SOCIAL_INTERACTIONS = {
   egg: { icon: '🥚' },
@@ -313,31 +311,8 @@ function playUnoSound(timing) {
 }
 
 function avatarUrl(avatarId) {
-  const safeId = AVATARS.some(([id]) => id === avatarId) ? avatarId : 'cat';
+  const safeId = AVATAR_IDS.has(avatarId) ? avatarId : 'cat';
   return `/assets/avatars/${safeId}.png`;
-}
-
-function buildAvatarPicker(containerId, inputName, selectedId) {
-  const container = $(`#${containerId}`);
-  container.replaceChildren();
-  AVATARS.forEach(([id, label]) => {
-    const option = document.createElement('label');
-    option.className = 'avatar-option';
-    option.title = label;
-    option.innerHTML = `
-      <input type="radio" name="${inputName}" value="${id}"${id === selectedId ? ' checked' : ''}>
-      <img src="${avatarUrl(id)}" alt="${label}">`;
-    container.append(option);
-  });
-}
-
-function selectedAvatar(inputName) {
-  return $(`input[name="${inputName}"]:checked`)?.value || 'cat';
-}
-
-function selectAvatar(inputName, avatarId) {
-  const input = $(`input[name="${inputName}"][value="${avatarId}"]`);
-  if (input) input.checked = true;
 }
 
 function updateProfile() {
@@ -345,16 +320,10 @@ function updateProfile() {
   const avatarId = appState.guest?.avatarId || 'cat';
   $('#profileName').textContent = name;
   $('#profileAvatar').src = avatarUrl(avatarId);
-  $('#renameInput').value = name;
-  selectAvatar('profileAvatar', avatarId);
 }
 
-async function authenticate(name, avatarId, forceNew = false) {
-  if (forceNew && appState.socket) {
-    appState.socket.close(1000, 'Switching identity');
-    appState.socket = null;
-  }
-  const token = forceNew ? null : localStorage.getItem('boardGameToken');
+async function authenticate(name, avatarId) {
+  const token = localStorage.getItem('boardGameToken');
   const response = await fetch('/api/guest', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -452,7 +421,14 @@ function handleServerMessage(message) {
 
   if (message.type === 'connection.ready') {
     showView(appState.room ? (appState.room.status === 'waiting' ? 'room' : 'game') : 'home');
-    send('state.sync');
+    if (pendingJoinCode?.length === 6) {
+      const roomCode = pendingJoinCode;
+      pendingJoinCode = null;
+      history.replaceState(null, '', '/uno');
+      send('room.join', { code: roomCode });
+    } else {
+      send('state.sync');
+    }
     return;
   }
 
@@ -1557,17 +1533,7 @@ function escapeHtml(value) {
     .replaceAll("'", '&#039;');
 }
 
-$('#identityForm').addEventListener('submit', async event => {
-  event.preventDefault();
-  try {
-    await authenticate($('#nameInput').value.trim(), selectedAvatar('identityAvatar'));
-    $('#identityDialog').close();
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
-
-$('#profileButton').addEventListener('click', () => $('#profileDialog').showModal());
+$('#profileButton').addEventListener('click', () => location.assign('/?profile=1'));
 $('#gameSettingsButton').addEventListener('click', () => {
   renderGameSettings(appState.room);
   $('#gameSettingsDialog').showModal();
@@ -1595,31 +1561,6 @@ $$('[data-close-dialog]').forEach(button => button.addEventListener('click', () 
   dialog.close();
 }));
 
-$('#renameForm').addEventListener('submit', async event => {
-  event.preventDefault();
-  try {
-    await authenticate($('#renameInput').value.trim(), selectedAvatar('profileAvatar'));
-    $('#profileDialog').close();
-    toast('玩家资料已更新。');
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
-
-$('#newIdentityButton').addEventListener('click', async () => {
-  if (appState.room) {
-    toast('请先离开当前房间。', true);
-    return;
-  }
-  try {
-    await authenticate($('#renameInput').value.trim(), selectedAvatar('profileAvatar'), true);
-    $('#profileDialog').close();
-    toast('已创建新的游客身份。');
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
-
 function setMaxPlayers(value) {
   appState.maxPlayers = Math.max(2, Math.min(10, Number(value)));
   $('#maxPlayersValue').textContent = `${appState.maxPlayers} 人`;
@@ -1631,11 +1572,6 @@ $('#decreasePlayers').addEventListener('click', () => setMaxPlayers(appState.max
 $('#increasePlayers').addEventListener('click', () => setMaxPlayers(appState.maxPlayers + 1));
 
 $('#createRoomButton').addEventListener('click', () => send('room.create', { maxPlayers: appState.maxPlayers }));
-$('#joinForm').addEventListener('submit', event => {
-  event.preventDefault();
-  send('room.join', { code: $('#roomCode').value.trim().toUpperCase() });
-});
-$('#roomCode').addEventListener('input', event => { event.target.value = event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase(); });
 $('#startButton').addEventListener('click', () => send('room.start'));
 $('#leaveRoomButton').addEventListener('click', () => send('room.leave'));
 $('#copyRoomCode').addEventListener('click', () => copyRoomCode(appState.room?.code));
@@ -1685,8 +1621,7 @@ $('#resultStartButton').addEventListener('click', () => send('room.start'));
 $('#resultDialog').addEventListener('cancel', event => event.preventDefault());
 
 $('#brandButton').addEventListener('click', () => {
-  if (!appState.room) showView('home');
-  else toast('你已经在当前房间中。');
+  location.assign('/');
 });
 
 function updateTurnUrgency() {
@@ -1739,8 +1674,6 @@ async function bootstrap() {
   setGameVolume(Number.isFinite(savedVolume) ? savedVolume : 0.7, false);
   prepareUnoAudio();
   const savedAvatar = localStorage.getItem('boardGameAvatar') || 'cat';
-  buildAvatarPicker('identityAvatarPicker', 'identityAvatar', savedAvatar);
-  buildAvatarPicker('profileAvatarPicker', 'profileAvatar', savedAvatar);
   setMaxPlayers(4);
   if (testAdapter) {
     appState.guest = {
@@ -1774,12 +1707,14 @@ async function bootstrap() {
   }
   const name = localStorage.getItem('boardGameName');
   if (!name) {
-    $('#identityDialog').showModal();
+    const joinParameter = pendingJoinCode ? `?join=${encodeURIComponent(pendingJoinCode)}` : '';
+    location.replace(`/${joinParameter}`);
     return;
   }
   try {
     await authenticate(name, savedAvatar);
   } catch (error) {
+    console.error('UNO client bootstrap failed.', error);
     toast(error.message, true);
     showView('home');
   }

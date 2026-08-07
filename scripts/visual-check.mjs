@@ -14,7 +14,7 @@ const avatars = ['cat', 'shark', 'snake', 'crab', 'horse', 'donkey', 'camel', 'c
 
 await fs.mkdir(output, { recursive: true });
 const server = spawn('dotnet', [
-  'run', '--project', 'src/BoardGame.Server/BoardGame.Server.csproj', '--no-build',
+  'run', '--project', 'src/BoardGame.Server/BoardGame.Server.csproj', '-c', 'Release', '--no-build',
   '--urls', serverUrl
 ], { cwd: projectRoot, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 
@@ -32,11 +32,32 @@ async function waitForServer() {
 async function enter(page, index) {
   await page.goto(serverUrl, { waitUntil: 'networkidle' });
   if (index === 0) await page.screenshot({ path: path.join(output, 'identity-desktop.png'), fullPage: true });
-  await page.locator('#nameInput').fill(`视觉玩家${index + 1}`);
-  await page.locator(`input[name="identityAvatar"][value="${avatars[index]}"]`).check({ force: true });
-  await page.locator('#identityForm button[type="submit"]').click();
+  await page.locator('#lobbyNameInput').fill(`视觉玩家${index + 1}`);
+  await page.locator(`input[name="lobbyAvatar"][value="${avatars[index]}"]`).check({ force: true });
+  await page.locator('#lobbyIdentityForm button[type="submit"]').click();
+  await page.locator('#lobbyIdentityDialog').waitFor({ state: 'hidden' });
+  await page.locator('.game-card-link').click();
   await page.locator('#homeView').waitFor({ state: 'visible' });
-  await page.waitForFunction(() => document.querySelector('#connectionState')?.classList.contains('is-online'));
+  try {
+    await page.waitForFunction(
+      () => document.querySelector('#connectionState')?.classList.contains('is-online'),
+      undefined,
+      { timeout: 10000 });
+  } catch {
+    const diagnostics = await page.evaluate(() => ({
+      url: location.href,
+      connectionClass: document.querySelector('#connectionState')?.className,
+      connectionText: document.querySelector('#connectionState')?.textContent?.trim(),
+      hasToken: Boolean(localStorage.getItem('boardGameToken')),
+      hasName: Boolean(localStorage.getItem('boardGameName')),
+      toasts: [...document.querySelectorAll('.toast')].map(element => element.textContent),
+      guest: eval('appState.guest'),
+      socketState: eval('appState.socket?.readyState'),
+      shouldReconnect: eval('appState.shouldReconnect'),
+      resources: performance.getEntriesByType('resource').map(entry => entry.name)
+    }));
+    throw new Error(`UNO client did not connect: ${JSON.stringify(diagnostics)}`);
+  }
 }
 
 function overlapReport(selector) {
@@ -110,6 +131,10 @@ try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
     contexts.push(context);
     const page = await context.newPage();
+    page.on('console', message => {
+      if (message.type() === 'error') console.error(`page ${index + 1}: ${message.text()}`);
+    });
+    page.on('pageerror', error => console.error(`page ${index + 1}: ${error.stack || error.message}`));
     pages.push(page);
     await enter(page, index);
     if (index === 0) {
@@ -118,8 +143,9 @@ try {
       await page.locator('#roomView').waitFor({ state: 'visible' });
     } else {
       const roomCode = (await pages[0].locator('#waitingRoomCode').textContent()).trim();
-      await page.locator('#roomCode').fill(roomCode);
-      await page.locator('#joinForm button[type="submit"]').click();
+      await page.goto(serverUrl, { waitUntil: 'networkidle' });
+      await page.locator('#lobbyRoomCode').fill(roomCode);
+      await page.locator('#lobbyJoinForm button[type="submit"]').click();
       await page.locator('#roomView').waitFor({ state: 'visible' });
     }
   }
