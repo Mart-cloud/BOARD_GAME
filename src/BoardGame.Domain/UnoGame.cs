@@ -310,7 +310,9 @@ public sealed class UnoGame
         var rng = random ?? Random.Shared;
         var challengeSucceeded = target.Hand[0].Kind == CardKind.Number;
         var penaltyCardDrawn = DrawOneCard(challengeSucceeded ? target : challenger, rng);
-        UnoChallengeTargetPlayerIds.Clear();
+        // A challenge resolves only the target's UNO window. Other players
+        // who are down to one card remain independently challengeable.
+        UnoChallengeTargetPlayerIds.RemoveAll(candidate => candidate == target.PlayerId);
         Version++;
 
         var challengeEvent = challengeSucceeded

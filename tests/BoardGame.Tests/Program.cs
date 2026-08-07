@@ -30,7 +30,8 @@ var tests = new (string Name, Action Run)[]
     ("UNO announcement delays the next turn countdown", UnoAnnouncementDelaysNextTurn),
     ("challenging a remaining number card succeeds", NumberCardChallengeSucceeds),
     ("challenging a remaining action card fails", ActionCardChallengeFails),
-    ("the first UNO challenge closes every challenge window", FirstChallengeClosesEveryWindow),
+    ("an UNO challenge closes only the target window", ChallengeClosesOnlyTargetWindow),
+    ("a failed UNO challenge closes only the target window", FailedChallengeClosesOnlyTargetWindow),
     ("UNO challenge expires when the target turn begins", ChallengeExpiresOnTargetTurn),
     ("end-match request cooldown is per player", EndRequestCooldownIsPerPlayer),
     ("all players must approve an early end", UnanimousEndVoteFinishesWithoutWinner),
@@ -597,7 +598,7 @@ static void ActionCardChallengeFails()
     False(game.UnoChallengeTargetPlayerIds.Contains(target.PlayerId));
 }
 
-static void FirstChallengeClosesEveryWindow()
+static void ChallengeClosesOnlyTargetWindow()
 {
     var game = ControlledGame();
     var first = game.Players[0];
@@ -611,7 +612,7 @@ static void FirstChallengeClosesEveryWindow()
     second.Hand =
     [
         new UnoCard("second-play", CardKind.Number, CardColor.Red, 7),
-        new UnoCard("second-remain", CardKind.Skip, CardColor.Blue)
+        new UnoCard("second-remain", CardKind.Number, CardColor.Blue, 5)
     ];
 
     True(game.PlayCard(first.PlayerId, "first-play", null, false).Success);
@@ -619,11 +620,54 @@ static void FirstChallengeClosesEveryWindow()
     True(game.UnoChallengeTargetPlayerIds.Contains(first.PlayerId));
     True(game.UnoChallengeTargetPlayerIds.Contains(second.PlayerId));
 
-    True(game.ChallengeUno(challenger.PlayerId, first.PlayerId, new Random(13)).Success);
-    Equal(0, game.UnoChallengeTargetPlayerIds.Count);
-    var secondChallenge = game.ChallengeUno(first.PlayerId, second.PlayerId, new Random(14));
-    False(secondChallenge.Success);
-    Equal("uno_challenge_unavailable", secondChallenge.ErrorCode);
+    // Player i challenges player j. Only j's window closes; i remains
+    // challengeable because i also has one card.
+    True(game.ChallengeUno(first.PlayerId, second.PlayerId, new Random(13)).Success);
+    True(game.UnoChallengeTargetPlayerIds.Contains(first.PlayerId));
+    False(game.UnoChallengeTargetPlayerIds.Contains(second.PlayerId));
+
+    // j cannot be challenged again after its window has been resolved.
+    var repeatedTargetChallenge = game.ChallengeUno(challenger.PlayerId, second.PlayerId, new Random(14));
+    False(repeatedTargetChallenge.Success);
+    Equal("uno_challenge_unavailable", repeatedTargetChallenge.ErrorCode);
+
+    // Another player can still challenge i's independent window.
+    var firstCount = first.Hand.Count;
+    var remainingTargetChallenge = game.ChallengeUno(challenger.PlayerId, first.PlayerId, new Random(15));
+    True(remainingTargetChallenge.Success);
+    True(remainingTargetChallenge.Events!.Contains("uno_challenge_succeeded"));
+    Equal(firstCount + 1, first.Hand.Count);
+    False(game.UnoChallengeTargetPlayerIds.Contains(first.PlayerId));
+}
+
+static void FailedChallengeClosesOnlyTargetWindow()
+{
+    var game = ControlledGame();
+    var numberTarget = game.Players[0];
+    var actionTarget = game.Players[1];
+    var challenger = game.Players[2];
+    numberTarget.Hand =
+    [
+        new UnoCard("number-play", CardKind.Number, CardColor.Red, 6),
+        new UnoCard("number-remain", CardKind.Number, CardColor.Green, 2)
+    ];
+    actionTarget.Hand =
+    [
+        new UnoCard("action-play", CardKind.Number, CardColor.Red, 7),
+        new UnoCard("action-remain", CardKind.Skip, CardColor.Blue)
+    ];
+
+    True(game.PlayCard(numberTarget.PlayerId, "number-play", null, false).Success);
+    True(game.PlayCard(actionTarget.PlayerId, "action-play", null, false).Success);
+    True(game.UnoChallengeTargetPlayerIds.Contains(numberTarget.PlayerId));
+    True(game.UnoChallengeTargetPlayerIds.Contains(actionTarget.PlayerId));
+
+    var result = game.ChallengeUno(challenger.PlayerId, actionTarget.PlayerId, new Random(16));
+
+    True(result.Success);
+    True(result.Events!.Contains("uno_challenge_failed"));
+    False(game.UnoChallengeTargetPlayerIds.Contains(actionTarget.PlayerId));
+    True(game.UnoChallengeTargetPlayerIds.Contains(numberTarget.PlayerId));
 }
 
 static void ChallengeExpiresOnTargetTurn()
