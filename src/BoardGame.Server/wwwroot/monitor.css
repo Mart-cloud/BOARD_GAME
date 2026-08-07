@@ -67,11 +67,46 @@ main { width: min(1280px, calc(100% - 36px)); margin: 0 auto; padding: 40px 0 72
 .room-list { display: grid; gap: 10px; }
 .room-item { border: 1px solid var(--line); background: var(--surface); }
 .room-item > header { min-height: 56px; padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
-.room-code { margin-right: 10px; color: var(--yellow); font-size: 20px; letter-spacing: 0; }
+.room-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.room-code-line, .guest-room-code { display: flex; align-items: center; gap: 7px; }
+.room-code { color: var(--yellow); font-size: 20px; letter-spacing: 0; }
+.copy-room-code {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #171a20;
+  color: var(--text);
+  font: 800 17px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.copy-room-code:hover { border-color: var(--yellow); color: var(--yellow); }
+.copy-room-code:focus-visible { outline: 2px solid rgb(242 200 75 / 45%); outline-offset: 2px; }
+.copy-room-code.is-compact { width: 24px; height: 24px; font-size: 14px; }
+.copy-room-code.is-copied { border-color: var(--green); color: var(--green); }
 .room-status, .status-tag { display: inline-block; padding: 4px 7px; border: 1px solid var(--line); color: var(--muted); font-size: 10px; }
 .room-status.is-playing { border-color: #39835b; color: #a7ddbe; }
 .room-status.is-finished { border-color: #4b6480; color: #b5cee9; }
 .room-activity { color: var(--muted); font-size: 11px; }
+.terminate-room-button {
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid #8a3f3b;
+  border-radius: 3px;
+  background: #2a1819;
+  color: #ffb5af;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.terminate-room-button:hover { border-color: var(--red); background: #3a1d1e; color: #fff; }
+.terminate-room-button:focus-visible { outline: 2px solid rgb(223 91 85 / 45%); outline-offset: 2px; }
+.terminate-room-button:disabled { opacity: .55; cursor: wait; }
 .room-meta { margin: 0; padding: 13px 16px; display: grid; grid-template-columns: 120px 1fr 1fr; gap: 20px; border-bottom: 1px solid var(--line); }
 .room-meta div { min-width: 0; }
 .room-meta dt { color: var(--muted); font-size: 10px; }
@@ -119,6 +154,8 @@ tbody tr:last-child td { border-bottom: 0; }
   .metric strong { font-size: 38px; }
   .room-distribution { grid-template-columns: 1fr; }
   .room-meta { grid-template-columns: 1fr 1fr; }
+  .room-item > header { align-items: flex-start; gap: 12px; }
+  .room-header-actions { flex-direction: column; align-items: flex-end; }
   .room-meta div:first-child { grid-column: 1 / -1; }
   .room-players { grid-template-columns: 1fr; }
   .guest-heading { display: block; }

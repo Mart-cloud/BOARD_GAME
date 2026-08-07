@@ -1,7 +1,7 @@
 {
   "name": "好友牌局",
   "short_name": "牌局",
-  "description": "朋友之间的跨平台 UNO 牌局",
+  "description": "朋友之间的跨平台在线桌游大厅",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -17,4 +17,3 @@
     }
   ]
 }
-

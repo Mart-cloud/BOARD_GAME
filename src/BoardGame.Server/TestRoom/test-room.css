@@ -1,0 +1,191 @@
+.test-console-toggle {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 90;
+  min-height: 42px;
+  padding: 0 16px;
+  border: 1px solid #f4c542;
+  border-radius: 6px;
+  background: #f4c542;
+  color: #15171b;
+  font: 800 13px/1 system-ui, sans-serif;
+  letter-spacing: 0;
+  box-shadow: 0 8px 24px #0008;
+  cursor: pointer;
+}
+
+.test-console-toggle.is-hidden { display: none; }
+
+.test-console-panel {
+  position: fixed;
+  top: calc(70px + env(safe-area-inset-top));
+  right: 14px;
+  z-index: 90;
+  display: none;
+  width: min(370px, calc(100vw - 28px));
+  max-height: calc(100dvh - 86px - env(safe-area-inset-top));
+  overflow-y: auto;
+  color: #f4f2ea;
+  border: 1px solid #3b414a;
+  border-radius: 8px;
+  background: #111419f2;
+  box-shadow: 0 20px 48px #000a;
+  font-family: system-ui, sans-serif;
+  scrollbar-width: thin;
+}
+
+.test-console-panel.is-open { display: block; }
+
+@media (min-width: 800px) {
+  body.test-console-open .game-meta {
+    right: 400px;
+  }
+}
+
+body.test-force-motion .game-table.is-my-turn:not(.is-turn-critical)::before {
+  animation-duration: 1.7s !important;
+}
+body.test-force-motion .game-table.is-turn-critical::before,
+body.test-force-motion .timer.is-critical {
+  animation-duration: .6s !important;
+}
+body.test-force-motion .direction-indicator.is-reversing {
+  animation-duration: .7s !important;
+}
+body.test-force-motion .direction-reverse-effect {
+  animation-duration: .92s !important;
+}
+
+.test-console-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid #343a43;
+  background: #111419fa;
+}
+
+.test-console-header div { display: grid; gap: 3px; }
+.test-console-header small { color: #f4c542; font-size: 9px; font-weight: 800; }
+.test-console-header strong { font-size: 19px; letter-spacing: 0; }
+.test-console-header button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #3b414a;
+  border-radius: 5px;
+  background: #20252d;
+  color: #f4f2ea;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.test-console-panel section {
+  display: grid;
+  gap: 10px;
+  padding: 15px 16px;
+  border-bottom: 1px solid #30363e;
+}
+
+.test-console-panel section:last-child { border-bottom: 0; }
+.test-section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.test-section-title strong { font-size: 14px; }
+.test-section-title span { color: #9da6b2; font-size: 10px; text-align: right; }
+.test-console-panel label { display: grid; gap: 5px; color: #b8c0ca; font-size: 11px; font-weight: 700; }
+
+.test-console-panel select,
+.test-console-panel input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #434a55;
+  border-radius: 5px;
+  outline: 0;
+  background: #1a1f26;
+  color: #f4f2ea;
+  font: 600 13px/1 system-ui, sans-serif;
+}
+
+.test-console-panel select:focus,
+.test-console-panel input:focus { border-color: #f4c542; box-shadow: 0 0 0 2px #f4c54225; }
+
+.test-console-panel button:not(#testConsoleClose) {
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid #444b55;
+  border-radius: 5px;
+  background: #252b34;
+  color: #f4f2ea;
+  font: 750 12px/1.2 system-ui, sans-serif;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.test-console-panel button:hover { border-color: #687382; background: #303741; }
+.test-console-panel button:disabled { opacity: .45; cursor: default; }
+.test-console-panel button.test-primary { border-color: #f4c542; background: #f4c542; color: #15171b; }
+.test-console-panel button.test-danger { border-color: #704249; background: #2b1c20; color: #ffadb4; }
+.test-grid, .test-command-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.test-check { display: flex !important; align-items: center; gap: 8px !important; cursor: pointer; }
+.test-check input { accent-color: #f4c542; }
+.test-draw-queue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 32px;
+  padding: 8px;
+  border-left: 2px solid #f4c542;
+  background: #191d23;
+  color: #9da6b2;
+  font-size: 11px;
+}
+.test-draw-queue span { padding: 3px 5px; border-radius: 3px; background: #252b34; color: #e6e8eb; }
+.test-console-panel button.test-inline-button {
+  min-height: 26px;
+  padding: 4px 8px;
+  font-size: 10px;
+}
+.test-message-log {
+  display: grid;
+  gap: 6px;
+  min-height: 44px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.test-message-empty { margin: 10px 2px; color: #8f98a4; font-size: 11px; }
+.test-message-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #343a43;
+  border-radius: 5px;
+  background: #181c22;
+}
+.test-message-item.is-private { border-left: 2px solid #65aaf0; background: #17212c; }
+.test-message-item header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.test-message-item header span { color: #929ca8; font-size: 9px; font-weight: 700; }
+.test-message-item header strong {
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: #283039;
+  color: #c8d0d9;
+  font-size: 9px;
+}
+.test-message-item.is-private header strong { background: #1e3c58; color: #a9d8ff; }
+.test-message-item p { margin: 0; color: #e3e6ea; font-size: 11px; line-height: 1.45; }
+
+@media (max-width: 620px) {
+  .test-console-panel {
+    top: calc(62px + env(safe-area-inset-top));
+    right: 8px;
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 70px - env(safe-area-inset-top));
+  }
+  .test-console-toggle { right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); }
+}

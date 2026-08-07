@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BoardGame.Domain;
 
 public enum MatchStatus
@@ -36,6 +38,7 @@ public sealed record GameActionResult(
 public sealed class UnoGame
 {
     public const int EndVoteSeconds = 20;
+    public const int UnoAnnouncementMilliseconds = 2304;
 
     public string MatchId { get; set; } = string.Empty;
     public List<UnoPlayer> Players { get; set; } = [];
@@ -53,9 +56,14 @@ public sealed class UnoGame
     public string? EndReason { get; set; }
     public DateTimeOffset TurnDeadlineUtc { get; set; }
     public int TurnSeconds { get; set; } = 45;
+    [JsonIgnore]
+    public DateTimeOffset TurnStartsUtc => TurnDeadlineUtc.AddSeconds(-TurnSeconds);
     public int PendingDrawCount { get; set; }
     public bool MustPlayAfterPenalty { get; set; }
-    public string? DrawnCardId { get; set; }
+    public bool HasDrawnThisTurn { get; set; }
+    [JsonPropertyName("drawnCardId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyDrawnCardId { get; set; }
     public List<string> UnoChallengeTargetPlayerIds { get; set; } = [];
     public EndMatchVote? EndVote { get; set; }
     public Dictionary<string, DateTimeOffset> EndRequestCooldownUntilUtc { get; set; } = [];
@@ -131,11 +139,6 @@ public sealed class UnoGame
             };
         }
 
-        if (DrawnCardId is not null && card.Id != DrawnCardId)
-        {
-            return false;
-        }
-
         if (card.Kind is CardKind.Wild or CardKind.WildDrawFour)
         {
             return true;
@@ -156,7 +159,7 @@ public sealed class UnoGame
         DateTimeOffset? now = null,
         Random? random = null)
     {
-        var turnError = ValidateTurn(playerId);
+        var turnError = ValidateTurn(playerId, now);
         if (turnError is not null)
         {
             return turnError;
@@ -188,9 +191,10 @@ public sealed class UnoGame
         }
 
         var continuedAfterPenalty = MustPlayAfterPenalty;
-        var playedDrawnCard = DrawnCardId == card.Id;
+        var playedAfterNormalDraw = HasDrawnThisTurn;
         MustPlayAfterPenalty = false;
-        DrawnCardId = null;
+        HasDrawnThisTurn = false;
+        LegacyDrawnCardId = null;
         player.Hand.Remove(card);
         DiscardPile.Add(card);
         LastPlayedByPlayerId = player.PlayerId;
@@ -201,16 +205,18 @@ public sealed class UnoGame
         {
             events.Add("post_penalty_card_played");
         }
-        if (playedDrawnCard)
+        if (playedAfterNormalDraw)
         {
-            events.Add("drawn_card_played");
+            events.Add("post_draw_card_played");
         }
 
         UnoChallengeTargetPlayerIds.RemoveAll(candidate => candidate == player.PlayerId);
+        var announcedUno = false;
         if (player.Hand.Count == 1)
         {
             if (declareUno)
             {
+                announcedUno = true;
                 events.Add("uno_declared");
             }
             else
@@ -226,7 +232,8 @@ public sealed class UnoGame
             WinnerId = player.PlayerId;
             EndReason = "winner";
             PendingDrawCount = 0;
-            DrawnCardId = null;
+            HasDrawnThisTurn = false;
+            LegacyDrawnCardId = null;
             UnoChallengeTargetPlayerIds.Clear();
             EndVote = null;
             Version++;
@@ -266,7 +273,7 @@ public sealed class UnoGame
                 break;
         }
 
-        CompleteTurn(now);
+        CompleteTurn(now, announcedUno ? UnoAnnouncementMilliseconds : 0);
         return new GameActionResult(true, Events: events);
     }
 
@@ -302,16 +309,24 @@ public sealed class UnoGame
 
         var rng = random ?? Random.Shared;
         var challengeSucceeded = target.Hand[0].Kind == CardKind.Number;
-        DrawOneCard(challengeSucceeded ? target : challenger, rng);
-        UnoChallengeTargetPlayerIds.Clear();
+        var penaltyCardDrawn = DrawOneCard(challengeSucceeded ? target : challenger, rng);
+        // A challenge resolves only the target's UNO window. Other players
+        // who are down to one card remain independently challengeable.
+        UnoChallengeTargetPlayerIds.RemoveAll(candidate => candidate == target.PlayerId);
         Version++;
 
-        return GameActionResult.Ok(challengeSucceeded
+        var challengeEvent = challengeSucceeded
             ? "uno_challenge_succeeded"
-            : "uno_challenge_failed");
+            : "uno_challenge_failed";
+        return penaltyCardDrawn
+            ? GameActionResult.Ok(challengeEvent)
+            : GameActionResult.Ok(challengeEvent, "draw_pile_exhausted");
     }
 
-    public GameActionResult RequestEndMatch(string playerId, DateTimeOffset? now = null)
+    public GameActionResult RequestEndMatch(
+        string playerId,
+        DateTimeOffset? now = null,
+        IReadOnlyCollection<string>? requiredPlayerIds = null)
     {
         if (Status != MatchStatus.Playing)
         {
@@ -345,6 +360,14 @@ public sealed class UnoGame
             DeadlineUtc = deadline
         };
         EndRequestCooldownUntilUtc[playerId] = deadline;
+
+        if (HasEveryRequiredEndVoteApproval(playerId, requiredPlayerIds))
+        {
+            FinishByEndVote();
+            Version++;
+            return GameActionResult.Ok("end_vote_started", "match_ended_by_vote");
+        }
+
         Version++;
         return GameActionResult.Ok("end_vote_started");
     }
@@ -352,7 +375,8 @@ public sealed class UnoGame
     public GameActionResult VoteToEndMatch(
         string playerId,
         bool approve,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        IReadOnlyCollection<string>? requiredPlayerIds = null)
     {
         if (Status != MatchStatus.Playing)
         {
@@ -383,22 +407,32 @@ public sealed class UnoGame
         }
 
         EndVote.ApprovedPlayerIds.Add(playerId);
-        if (Players.All(player => EndVote.ApprovedPlayerIds.Contains(player.PlayerId)))
+        if (HasEveryRequiredEndVoteApproval(playerId, requiredPlayerIds))
         {
-            Status = MatchStatus.Finished;
-            WinnerId = null;
-            EndReason = "vote";
-            PendingDrawCount = 0;
-            MustPlayAfterPenalty = false;
-            DrawnCardId = null;
-            UnoChallengeTargetPlayerIds.Clear();
-            EndVote = null;
+            FinishByEndVote();
             Version++;
             return GameActionResult.Ok("end_vote_approved", "match_ended_by_vote");
         }
 
         Version++;
         return GameActionResult.Ok("end_vote_approved");
+    }
+
+    public GameActionResult ReevaluateEndVote(IReadOnlyCollection<string> requiredPlayerIds)
+    {
+        if (Status != MatchStatus.Playing || EndVote is null)
+        {
+            return GameActionResult.Fail("end_vote_unavailable", "There is no active end-match vote.");
+        }
+
+        if (!HasEveryRequiredEndVoteApproval(null, requiredPlayerIds))
+        {
+            return GameActionResult.Fail("end_vote_pending", "Online players still need to vote.");
+        }
+
+        FinishByEndVote();
+        Version++;
+        return GameActionResult.Ok("match_ended_by_vote");
     }
 
     public GameActionResult ExpireEndVote(DateTimeOffset now)
@@ -413,13 +447,62 @@ public sealed class UnoGame
         return GameActionResult.Ok("end_vote_expired");
     }
 
+    public GameActionResult EndByAdministrator()
+    {
+        if (Status != MatchStatus.Playing)
+        {
+            return GameActionResult.Fail("match_finished", "This match has already finished.");
+        }
+
+        Status = MatchStatus.Finished;
+        WinnerId = null;
+        EndReason = "admin";
+        PendingDrawCount = 0;
+        MustPlayAfterPenalty = false;
+        HasDrawnThisTurn = false;
+        LegacyDrawnCardId = null;
+        UnoChallengeTargetPlayerIds.Clear();
+        EndVote = null;
+        Version++;
+        return GameActionResult.Ok("match_ended_by_admin");
+    }
+
+    private bool HasEveryRequiredEndVoteApproval(
+        string? actingPlayerId,
+        IReadOnlyCollection<string>? requiredPlayerIds)
+    {
+        var required = requiredPlayerIds is null
+            ? Players.Select(player => player.PlayerId)
+            : requiredPlayerIds.Where(playerId => Players.Any(player => player.PlayerId == playerId));
+        if (actingPlayerId is not null)
+        {
+            required = required.Append(actingPlayerId);
+        }
+
+        return required.Distinct(StringComparer.Ordinal)
+            .All(playerId => EndVote!.ApprovedPlayerIds.Contains(playerId));
+    }
+
+    private void FinishByEndVote()
+    {
+        Status = MatchStatus.Finished;
+        WinnerId = null;
+        EndReason = "vote";
+        PendingDrawCount = 0;
+        MustPlayAfterPenalty = false;
+        HasDrawnThisTurn = false;
+        LegacyDrawnCardId = null;
+        UnoChallengeTargetPlayerIds.Clear();
+        EndVote = null;
+    }
+
     public GameActionResult DrawCard(
         string playerId,
         DateTimeOffset? now = null,
         Random? random = null,
         bool timedOut = false)
     {
-        var turnError = ValidateTurn(playerId);
+        var turnError = ValidateTurn(playerId, now);
         if (turnError is not null)
         {
             return turnError;
@@ -430,19 +513,27 @@ public sealed class UnoGame
 
         if (PendingDrawCount > 0)
         {
-            DrawCards(player, PendingDrawCount, rng);
+            var requestedDrawCount = PendingDrawCount;
+            var drawnCount = DrawCards(player, requestedDrawCount, rng);
             PendingDrawCount = 0;
+            var penaltyEvents = new List<string>();
 
             if (timedOut)
             {
                 AdvanceCurrentPlayer(1);
                 CompleteTurn(now);
-                return GameActionResult.Ok("turn_timed_out", "draw_penalty_taken");
+                penaltyEvents.Add("turn_timed_out");
+                penaltyEvents.Add("draw_penalty_taken");
+                if (drawnCount < requestedDrawCount) penaltyEvents.Add("draw_pile_exhausted");
+                return new GameActionResult(true, Events: penaltyEvents);
             }
 
             MustPlayAfterPenalty = true;
             CompleteTurn(now);
-            return GameActionResult.Ok("draw_penalty_taken", "post_penalty_play_available");
+            penaltyEvents.Add("draw_penalty_taken");
+            penaltyEvents.Add("post_penalty_play_available");
+            if (drawnCount < requestedDrawCount) penaltyEvents.Add("draw_pile_exhausted");
+            return new GameActionResult(true, Events: penaltyEvents);
         }
 
         if (timedOut)
@@ -450,20 +541,19 @@ public sealed class UnoGame
             var events = new List<string> { "turn_timed_out" };
             if (MustPlayAfterPenalty)
             {
-                DrawOneCard(player, rng);
+                var cardDrawn = DrawOneCard(player, rng);
                 MustPlayAfterPenalty = false;
                 events.Add("post_penalty_play_declined");
-                events.Add("card_drawn");
+                events.Add(cardDrawn ? "card_drawn" : "draw_pile_exhausted");
             }
-            else if (DrawnCardId is not null)
+            else if (HasDrawnThisTurn)
             {
-                DrawnCardId = null;
-                events.Add("drawn_card_declined");
+                HasDrawnThisTurn = false;
+                events.Add("post_draw_passed");
             }
             else
             {
-                DrawOneCard(player, rng);
-                events.Add("card_drawn");
+                events.Add(DrawOneCard(player, rng) ? "card_drawn" : "draw_pile_exhausted");
             }
 
             AdvanceCurrentPlayer(1);
@@ -471,9 +561,9 @@ public sealed class UnoGame
             return new GameActionResult(true, Events: events);
         }
 
-        if (DrawnCardId is not null)
+        if (HasDrawnThisTurn)
         {
-            return GameActionResult.Fail("drawn_card_pending", "Play or pass the newly drawn card.");
+            return GameActionResult.Fail("post_draw_action_pending", "Play a legal card or pass this turn.");
         }
 
         var drawEvents = new List<string>();
@@ -483,31 +573,37 @@ public sealed class UnoGame
             drawEvents.Add("post_penalty_play_declined");
         }
 
-        var drawnCard = DrawOneCard(player, rng);
-        DrawnCardId = drawnCard.Id;
+        if (!DrawOneCard(player, rng))
+        {
+            AdvanceCurrentPlayer(1);
+            CompleteTurn(now);
+            drawEvents.Add("draw_pile_exhausted");
+            return new GameActionResult(true, Events: drawEvents);
+        }
+
+        HasDrawnThisTurn = true;
         drawEvents.Add("card_drawn");
-        drawEvents.Add(CanPlay(drawnCard, player) ? "drawn_card_playable" : "drawn_card_unplayable");
         CompleteTurn(now);
         return new GameActionResult(true, Events: drawEvents);
     }
 
-    public GameActionResult PassDrawnCard(string playerId, DateTimeOffset? now = null)
+    public GameActionResult PassAfterDraw(string playerId, DateTimeOffset? now = null)
     {
-        var turnError = ValidateTurn(playerId);
+        var turnError = ValidateTurn(playerId, now);
         if (turnError is not null)
         {
             return turnError;
         }
 
-        if (DrawnCardId is null)
+        if (!HasDrawnThisTurn)
         {
-            return GameActionResult.Fail("nothing_to_pass", "There is no newly drawn card to pass.");
+            return GameActionResult.Fail("nothing_to_pass", "You have not drawn a card this turn.");
         }
 
-        DrawnCardId = null;
+        HasDrawnThisTurn = false;
         AdvanceCurrentPlayer(1);
         CompleteTurn(now);
-        return GameActionResult.Ok("drawn_card_declined");
+        return GameActionResult.Ok("post_draw_passed");
     }
 
     public GameActionResult HandleTimeout(DateTimeOffset now, Random? random = null)
@@ -520,34 +616,52 @@ public sealed class UnoGame
         return DrawCard(CurrentPlayerId, now, random, timedOut: true);
     }
 
-    private GameActionResult? ValidateTurn(string playerId)
+    private GameActionResult? ValidateTurn(string playerId, DateTimeOffset? now = null)
     {
         if (Status != MatchStatus.Playing)
         {
             return GameActionResult.Fail("match_finished", "This match has already finished.");
         }
 
-        return CurrentPlayerId == playerId
-            ? null
-            : GameActionResult.Fail("not_your_turn", "It is not your turn.");
-    }
-
-    private void DrawCards(UnoPlayer player, int count, Random random)
-    {
-        for (var index = 0; index < count; index++)
+        if (CurrentPlayerId != playerId)
         {
-            player.Hand.Add(PopDrawCard(random));
+            return GameActionResult.Fail("not_your_turn", "It is not your turn.");
         }
+
+        return (now ?? DateTimeOffset.UtcNow) < TurnStartsUtc
+            ? GameActionResult.Fail("turn_not_started", "The next turn starts after the UNO announcement.")
+            : null;
     }
 
-    private UnoCard DrawOneCard(UnoPlayer player, Random random)
+    private int DrawCards(UnoPlayer player, int count, Random random)
     {
-        var card = PopDrawCard(random);
+        var drawnCount = 0;
+        while (drawnCount < count && TryPopDrawCard(random, out var card))
+        {
+            player.Hand.Add(card);
+            drawnCount++;
+        }
+
+        return drawnCount;
+    }
+
+    private bool DrawOneCard(UnoPlayer player, Random random)
+    {
+        if (!TryPopDrawCard(random, out var card)) return false;
         player.Hand.Add(card);
-        return card;
+        return true;
     }
 
     private UnoCard PopDrawCard(Random random)
+    {
+        return TryPopDrawCard(random, out var card)
+            ? card
+            : throw new InvalidOperationException("No cards remain to draw.");
+    }
+
+    private bool TryPopDrawCard(
+        Random random,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out UnoCard? card)
     {
         if (DrawPile.Count == 0)
         {
@@ -556,17 +670,18 @@ public sealed class UnoGame
 
         if (DrawPile.Count == 0)
         {
-            throw new InvalidOperationException("No cards remain to draw.");
+            card = null;
+            return false;
         }
 
         var index = DrawPile.Count - 1;
-        var card = DrawPile[index];
+        card = DrawPile[index];
         DrawPile.RemoveAt(index);
         if (DrawPile.Count == 0)
         {
             TryRebuildDrawPile(random);
         }
-        return card;
+        return true;
     }
 
     private bool TryRebuildDrawPile(Random random)
@@ -596,11 +711,13 @@ public sealed class UnoGame
         TurnSequence++;
     }
 
-    private void CompleteTurn(DateTimeOffset? now)
+    private void CompleteTurn(DateTimeOffset? now, int startDelayMilliseconds = 0)
     {
         UnoChallengeTargetPlayerIds.RemoveAll(playerId => playerId == CurrentPlayerId);
         Version++;
-        TurnDeadlineUtc = (now ?? DateTimeOffset.UtcNow).AddSeconds(TurnSeconds);
+        TurnDeadlineUtc = (now ?? DateTimeOffset.UtcNow)
+            .AddMilliseconds(startDelayMilliseconds)
+            .AddSeconds(TurnSeconds);
     }
 
     private static void Shuffle<T>(IList<T> items, Random random)

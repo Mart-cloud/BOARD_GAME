@@ -7,6 +7,7 @@ public sealed class FileStore
     private readonly string _dataDirectory;
     private readonly string _roomsDirectory;
     private readonly string _matchesDirectory;
+    private readonly string _roomCodeReservationsPath;
     private readonly object _fileGate = new();
 
     public FileStore(IWebHostEnvironment environment)
@@ -14,6 +15,7 @@ public sealed class FileStore
         _dataDirectory = Path.Combine(environment.ContentRootPath, "data");
         _roomsDirectory = Path.Combine(_dataDirectory, "rooms");
         _matchesDirectory = Path.Combine(_dataDirectory, "matches");
+        _roomCodeReservationsPath = Path.Combine(_dataDirectory, "room-codes.json");
         Directory.CreateDirectory(_roomsDirectory);
         Directory.CreateDirectory(_matchesDirectory);
     }
@@ -26,6 +28,13 @@ public sealed class FileStore
 
     public void SaveGuests(IEnumerable<GuestIdentity> guests) =>
         Write(Path.Combine(_dataDirectory, "guests.json"), guests);
+
+    public IReadOnlyDictionary<string, string> LoadRoomCodeReservations() =>
+        Read<Dictionary<string, string>>(_roomCodeReservationsPath) ??
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    public void SaveRoomCodeReservations(IReadOnlyDictionary<string, string> reservations) =>
+        Write(_roomCodeReservationsPath, reservations);
 
     public IReadOnlyList<RoomState> LoadRooms()
     {
@@ -99,4 +108,3 @@ public sealed class FileStore
         }
     }
 }
-

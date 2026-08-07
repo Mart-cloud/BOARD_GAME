@@ -19,22 +19,54 @@ public sealed class SocketHub
 
     public async Task RegisterAsync(string playerId, WebSocket socket)
     {
-        if (_connections.TryGetValue(playerId, out var oldSocket) && oldSocket != socket)
+        WebSocket? oldSocket;
+        while (true)
         {
-            try
+            if (!_connections.TryGetValue(playerId, out oldSocket))
             {
-                await oldSocket.CloseAsync(
-                    WebSocketCloseStatus.PolicyViolation,
-                    "账号已在其他设备连接",
-                    CancellationToken.None);
+                if (_connections.TryAdd(playerId, socket))
+                {
+                    return;
+                }
+
+                continue;
             }
-            catch (WebSocketException)
+
+            if (oldSocket == socket)
             {
-                oldSocket.Abort();
+                return;
+            }
+
+            if (_connections.TryUpdate(playerId, socket, oldSocket))
+            {
+                break;
             }
         }
 
-        _connections[playerId] = socket;
+        // The new socket must become authoritative before the old close handshake.
+        // A browser refresh can abandon the old page before it acknowledges closure.
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            if (oldSocket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                await oldSocket.CloseOutputAsync(
+                    WebSocketCloseStatus.PolicyViolation,
+                    "连接已被新的页面替代",
+                    timeout.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            oldSocket.Abort();
+        }
+        catch (WebSocketException)
+        {
+            oldSocket.Abort();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     public void Unregister(string playerId, WebSocket socket)
@@ -58,20 +90,43 @@ public sealed class SocketHub
     public async Task BroadcastRoomAsync(
         string roomCode,
         IReadOnlyList<string>? events = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? privateEvents = null)
     {
         foreach (var playerId in _rooms.GetPlayerIds(roomCode))
         {
             var view = _rooms.GetView(roomCode, playerId);
             if (view is not null)
             {
+                var viewerEvents = events ?? [];
+                if (privateEvents?.TryGetValue(playerId, out var personalEvents) == true)
+                {
+                    viewerEvents = viewerEvents
+                        .Concat(personalEvents)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToList();
+                }
+
                 await SendAsync(playerId, new
                 {
                     type = "room.snapshot",
+                    serverTimeUtc = DateTimeOffset.UtcNow,
+                    webClientVersion = "20260808.1",
                     payload = view,
-                    events = events ?? []
+                    events = viewerEvents
                 }, cancellationToken);
             }
+        }
+    }
+
+    public async Task BroadcastRoomMessageAsync(
+        string roomCode,
+        object message,
+        CancellationToken cancellationToken = default)
+    {
+        foreach (var playerId in _rooms.GetPlayerIds(roomCode))
+        {
+            await SendAsync(playerId, message, cancellationToken);
         }
     }
 
@@ -93,4 +148,3 @@ public sealed class SocketHub
         }
     }
 }
-

@@ -24,6 +24,8 @@ public static class SocketProtocol
         await hub.SendAsync(guest.PlayerId, new
         {
             type = "connection.ready",
+            serverTimeUtc = DateTimeOffset.UtcNow,
+            webClientVersion = "20260808.1",
             payload = new { guest.PlayerId, guest.Name, guest.AvatarId }
         }, cancellationToken);
 
@@ -91,6 +93,40 @@ public static class SocketProtocol
                 ? payloadElement
                 : default;
 
+            if (type == "game.socialInteraction")
+            {
+                var interactionResult = rooms.SendSocialInteraction(
+                    guest.PlayerId,
+                    GetString(payload, "targetPlayerId"),
+                    GetString(payload, "kind"));
+                if (!interactionResult.Success)
+                {
+                    await SendErrorAsync(
+                        hub,
+                        guest.PlayerId,
+                        requestId,
+                        interactionResult.ErrorCode!,
+                        interactionResult.Message!,
+                        cancellationToken);
+                    return;
+                }
+
+                await hub.SendAsync(guest.PlayerId, new
+                {
+                    type = "command.ack",
+                    requestId
+                }, cancellationToken);
+                await hub.BroadcastRoomMessageAsync(
+                    interactionResult.RoomCode!,
+                    new
+                    {
+                        type = "game.socialInteraction",
+                        payload = interactionResult.Interaction
+                    },
+                    cancellationToken);
+                return;
+            }
+
             ServiceResult? result = type switch
             {
                 "room.create" => rooms.CreateRoom(guest, GetInt(payload, "maxPlayers") ?? 4),
@@ -107,7 +143,7 @@ public static class SocketProtocol
                     GetBool(payload, "declareUno") ?? false,
                     GetLong(payload, "expectedVersion")),
                 "game.draw" => rooms.DrawCard(guest.PlayerId, GetLong(payload, "expectedVersion")),
-                "game.pass" => rooms.PassDrawnCard(guest.PlayerId, GetLong(payload, "expectedVersion")),
+                "game.pass" => rooms.PassAfterDraw(guest.PlayerId, GetLong(payload, "expectedVersion")),
                 "game.challengeUno" => rooms.ChallengeUno(
                     guest.PlayerId,
                     GetString(payload, "targetPlayerId"),
@@ -154,7 +190,12 @@ public static class SocketProtocol
 
             if (!string.IsNullOrWhiteSpace(result.RoomCode))
             {
-                await hub.BroadcastRoomAsync(result.RoomCode, result.Events, cancellationToken);
+                var eventDistribution = GameEventVisibility.Split(result.Events);
+                await hub.BroadcastRoomAsync(
+                    result.RoomCode,
+                    eventDistribution.PublicEvents,
+                    cancellationToken,
+                    eventDistribution.PrivateEvents);
             }
         }
     }

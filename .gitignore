@@ -28,4 +28,6 @@ client-unity/*.sln
 
 # Generated deployment and visual verification artifacts
 deploy/*.log
+deploy/*.tar.gz
+deploy/*-runtime*/
 deploy/visual-check/

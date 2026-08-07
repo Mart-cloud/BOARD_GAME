@@ -58,7 +58,7 @@
 - `game.pendingDrawCount`：当前累计罚牌数量。
 - `game.mustPlayAfterPenalty`：累计罚牌已结算，当前玩家可直接出合法牌，或调用 `game.draw` 进入普通摸牌。
 - `game.drawnCardId`：普通摸牌后唯一允许打出的牌；非空时客户端可调用 `game.play` 打出它，或调用 `game.pass` 结束回合。
-- `game.unoChallengeTargetPlayerIds`：当前仍处于漏喊 UNO 质疑窗口的玩家 ID；任意非目标玩家都可在任何回合通过 `game.challengeUno` 质疑。第一个有效质疑结算后，该列表整体清空。
-- `game.endVote`：活动中的提前结束投票，包含发起者、截止时间和已同意玩家；没有活动投票时为 `null`。
+- `game.unoChallengeTargetPlayerIds`：当前仍处于漏喊 UNO 质疑窗口的玩家 ID；任意非目标玩家都可在任何回合通过 `game.challengeUno` 质疑。有效质疑结算后只移除被质疑玩家的 ID，其他玩家的质疑窗口继续独立有效。
+- `game.endVote`：活动中的提前结束投票，包含发起者、截止时间和已同意玩家；没有活动投票时为 `null`。只有 `game.players[].connected` 为 `true` 的玩家需要表决，掉线成员不阻塞投票通过。
 - `game.endRequestCooldownUntilUtc`：当前查看者再次允许发起投票的时间；每位玩家独立计算。
-- `game.endReason`：正常获胜为 `winner`，全员投票提前结束为 `vote`；投票结束时 `winnerId` 为 `null`。
+- `game.endReason`：正常获胜为 `winner`，在线成员投票提前结束为 `vote`，监管管理员终止为 `admin`；非获胜结束时 `winnerId` 为 `null`。

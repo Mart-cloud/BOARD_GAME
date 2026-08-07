@@ -4,17 +4,23 @@ namespace BoardGame.Server;
 
 public sealed class RoomService
 {
-    private const string RoomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private readonly Dictionary<string, RoomState> _rooms = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SocialInteractionRateLimiter _socialInteractionRateLimiter = new();
     private readonly object _gate = new();
     private readonly FileStore _store;
+    private readonly RoomCodeRegistry _roomCodes;
     private readonly ILogger<RoomService> _logger;
     private readonly int _turnSeconds;
     private readonly TimeSpan _roomIdleTimeout;
 
-    public RoomService(FileStore store, IConfiguration configuration, ILogger<RoomService> logger)
+    public RoomService(
+        FileStore store,
+        RoomCodeRegistry roomCodes,
+        IConfiguration configuration,
+        ILogger<RoomService> logger)
     {
         _store = store;
+        _roomCodes = roomCodes;
         _logger = logger;
         _turnSeconds = Math.Clamp(configuration.GetValue("Game:TurnSeconds", 45), 15, 180);
         _roomIdleTimeout = TimeSpan.FromMinutes(Math.Clamp(
@@ -24,10 +30,16 @@ public sealed class RoomService
 
         foreach (var room in store.LoadRooms())
         {
+            _roomCodes.RegisterExisting(room.Code, GameTypeIds.Uno);
             room.MaxPlayers = Math.Clamp(room.MaxPlayers, 2, 10);
             NormalizeSeats(room);
             if (room.Game is not null)
             {
+                if (room.Game.LegacyDrawnCardId is not null)
+                {
+                    room.Game.HasDrawnThisTurn = true;
+                    room.Game.LegacyDrawnCardId = null;
+                }
                 room.Game.UnoChallengeTargetPlayerIds ??= [];
                 room.Game.EndRequestCooldownUntilUtc ??= [];
                 if (room.Game.EndVote is not null)
@@ -62,7 +74,7 @@ public sealed class RoomService
                 return ServiceResult.Fail("already_in_room", "请先离开当前房间。");
             }
 
-            var roomCode = GenerateCodeUnsafe();
+            var roomCode = _roomCodes.Allocate(GameTypeIds.Uno);
             var now = DateTimeOffset.UtcNow;
             var room = new RoomState
             {
@@ -77,8 +89,17 @@ public sealed class RoomService
                     NewRoomPlayer(guest, connected: true, seatIndex: 0)
                 ]
             };
-            _rooms[roomCode] = room;
-            _store.SaveRoom(room);
+            try
+            {
+                _rooms[roomCode] = room;
+                _store.SaveRoom(room);
+            }
+            catch
+            {
+                _rooms.Remove(roomCode);
+                _roomCodes.Release(roomCode, GameTypeIds.Uno);
+                throw;
+            }
             _logger.LogInformation("Player {PlayerId} created room {RoomCode}", guest.PlayerId, roomCode);
             return ServiceResult.Ok(roomCode);
         }
@@ -372,6 +393,67 @@ public sealed class RoomService
         }
     }
 
+    public SocialInteractionResult SendSocialInteraction(
+        string senderPlayerId,
+        string? targetPlayerId,
+        string? kind,
+        DateTimeOffset? now = null)
+    {
+        lock (_gate)
+        {
+            var gameResult = FindActiveGameUnsafe(senderPlayerId);
+            if (gameResult.Room is null || gameResult.Game is null)
+            {
+                return SocialInteractionResult.Fail("not_in_match", "当前没有进行中的游戏。");
+            }
+
+            if (string.IsNullOrWhiteSpace(targetPlayerId))
+            {
+                return SocialInteractionResult.Fail("interaction_target_required", "请选择互动玩家。");
+            }
+
+            if (senderPlayerId == targetPlayerId)
+            {
+                return SocialInteractionResult.Fail("interaction_self_target", "不能给自己发送互动。");
+            }
+
+            if (!SocialInteractionRules.IsSupportedKind(kind))
+            {
+                return SocialInteractionResult.Fail("interaction_kind_invalid", "不支持这种互动方式。");
+            }
+
+            var sender = gameResult.Room.Players.Single(player => player.PlayerId == senderPlayerId);
+            var target = gameResult.Room.Players.SingleOrDefault(player => player.PlayerId == targetPlayerId);
+            if (target is null || gameResult.Game.Players.All(player => player.PlayerId != targetPlayerId))
+            {
+                return SocialInteractionResult.Fail("interaction_target_invalid", "该玩家不在当前对局中。");
+            }
+
+            if (!target.Connected)
+            {
+                return SocialInteractionResult.Fail("interaction_target_offline", "该玩家当前离线，暂时无法互动。");
+            }
+
+            var sentAt = now ?? DateTimeOffset.UtcNow;
+            if (!_socialInteractionRateLimiter.TryAcquire(senderPlayerId, targetPlayerId, sentAt))
+            {
+                return SocialInteractionResult.Fail("interaction_too_fast", "操作过于频繁，请 3 秒后再试。");
+            }
+
+            SaveUnsafe(gameResult.Room, playerActivity: true);
+            return SocialInteractionResult.Ok(
+                gameResult.Room.Code,
+                new SocialInteractionView(
+                    Guid.NewGuid().ToString("N"),
+                    kind!,
+                    sender.PlayerId,
+                    sender.Name,
+                    target.PlayerId,
+                    target.Name,
+                    sentAt));
+        }
+    }
+
     public ServiceResult RequestEndMatch(string playerId, long? expectedVersion)
     {
         lock (_gate)
@@ -387,7 +469,13 @@ public sealed class RoomService
                 return ServiceResult.Fail("version_conflict", "游戏状态已更新，正在同步最新状态。");
             }
 
-            var action = gameResult.Game.RequestEndMatch(playerId);
+            var onlinePlayerIds = gameResult.Room.Players
+                .Where(player => player.Connected)
+                .Select(player => player.PlayerId)
+                .ToList();
+            var action = gameResult.Game.RequestEndMatch(
+                playerId,
+                requiredPlayerIds: onlinePlayerIds);
             if (!action.Success)
             {
                 return ServiceResult.Fail(action.ErrorCode!, TranslateGameError(action));
@@ -413,7 +501,14 @@ public sealed class RoomService
                 return ServiceResult.Fail("version_conflict", "游戏状态已更新，正在同步最新状态。");
             }
 
-            var action = gameResult.Game.VoteToEndMatch(playerId, approve);
+            var onlinePlayerIds = gameResult.Room.Players
+                .Where(player => player.Connected)
+                .Select(player => player.PlayerId)
+                .ToList();
+            var action = gameResult.Game.VoteToEndMatch(
+                playerId,
+                approve,
+                requiredPlayerIds: onlinePlayerIds);
             if (!action.Success)
             {
                 return ServiceResult.Fail(action.ErrorCode!, TranslateGameError(action));
@@ -424,7 +519,7 @@ public sealed class RoomService
         }
     }
 
-    public ServiceResult PassDrawnCard(string playerId, long? expectedVersion)
+    public ServiceResult PassAfterDraw(string playerId, long? expectedVersion)
     {
         lock (_gate)
         {
@@ -439,7 +534,7 @@ public sealed class RoomService
                 return ServiceResult.Fail("version_conflict", "游戏状态已更新，正在同步最新状态。");
             }
 
-            var action = gameResult.Game.PassDrawnCard(playerId);
+            var action = gameResult.Game.PassAfterDraw(playerId);
             if (!action.Success)
             {
                 return ServiceResult.Fail(action.ErrorCode!, TranslateGameError(action));
@@ -466,7 +561,10 @@ public sealed class RoomService
                 var player = room.Players.Single(candidate => candidate.PlayerId == playerId);
                 player.Connected = false;
                 player.Ready = false;
-                SaveUnsafe(room, playerActivity: true);
+                if (!TryFinishEndVoteAfterDisconnectUnsafe(room, playerActivity: true))
+                {
+                    SaveUnsafe(room, playerActivity: true);
+                }
                 return ServiceResult.Ok(roomCode, ["player_disconnected"]);
             }
 
@@ -475,6 +573,7 @@ public sealed class RoomService
             {
                 _rooms.Remove(room.Code);
                 _store.DeleteRoom(room.Code);
+                _roomCodes.Release(room.Code, GameTypeIds.Uno);
             }
             else
             {
@@ -503,6 +602,12 @@ public sealed class RoomService
 
             player.Connected = connected;
             player.LastSeenUtc = DateTimeOffset.UtcNow;
+
+            if (!connected && TryFinishEndVoteAfterDisconnectUnsafe(room))
+            {
+                return room.Code;
+            }
+
             SaveUnsafe(room, playerActivity: connected);
             return room.Code;
         }
@@ -595,6 +700,96 @@ public sealed class RoomService
         }
     }
 
+    public IReadOnlyList<TestConsoleRoomView> GetTestConsoleRooms()
+    {
+        lock (_gate)
+        {
+            return _rooms.Values
+                .Where(room => room.Game is not null)
+                .OrderByDescending(room => room.UpdatedUtc)
+                .Select(room =>
+                {
+                    var game = room.Game!;
+                    var currentPlayer = game.Players[game.CurrentPlayerIndex];
+                    return new TestConsoleRoomView(
+                        room.Code,
+                        room.Status.ToString().ToLowerInvariant(),
+                        game.Version,
+                        currentPlayer.PlayerId,
+                        currentPlayer.Name,
+                        game.PendingDrawCount,
+                        ToTestConsoleCard(game.TopCard),
+                        game.DrawPile.Count > 0 ? ToTestConsoleCard(game.DrawPile[^1]) : null,
+                        game.DrawPile.Select(ToTestConsoleCard).ToList());
+                })
+                .ToList();
+        }
+    }
+
+    public ServiceResult EndMatchByAdministrator(string? requestedRoomCode)
+    {
+        lock (_gate)
+        {
+            var roomCode = NormalizeCode(requestedRoomCode);
+            if (!_rooms.TryGetValue(roomCode, out var room))
+            {
+                return ServiceResult.Fail("room_not_found", "没有找到这个房间。");
+            }
+
+            if (room.Status != RoomStatus.Playing ||
+                room.Game is not { Status: MatchStatus.Playing })
+            {
+                return ServiceResult.Fail("match_not_playing", "该房间当前没有进行中的对局。");
+            }
+
+            var action = room.Game.EndByAdministrator();
+            if (!action.Success)
+            {
+                return ServiceResult.Fail(action.ErrorCode!, action.Message!);
+            }
+
+            FinishActionUnsafe(room, playerActivity: true);
+            _logger.LogWarning(
+                "Administrator ended match {MatchId} in room {RoomCode}",
+                room.Game.MatchId,
+                room.Code);
+            return ServiceResult.Ok(room.Code, action.Events);
+        }
+    }
+
+    public ServiceResult ForceNextDrawCard(string? requestedRoomCode, string? cardId)
+    {
+        lock (_gate)
+        {
+            var roomCode = requestedRoomCode?.Trim().ToUpperInvariant() ?? string.Empty;
+            if (!_rooms.TryGetValue(roomCode, out var room) || room.Game is null)
+            {
+                return ServiceResult.Fail("room_not_found", "没有找到该对局。");
+            }
+
+            if (room.Status != RoomStatus.Playing || room.Game.Status != MatchStatus.Playing)
+            {
+                return ServiceResult.Fail("match_not_playing", "该房间当前没有进行中的对局。");
+            }
+
+            var drawIndex = room.Game.DrawPile.FindIndex(card => card.Id == cardId);
+            if (drawIndex < 0)
+            {
+                return ServiceResult.Fail("card_not_available", "这张牌已经不在牌堆中，请刷新后重试。");
+            }
+
+            var lastIndex = room.Game.DrawPile.Count - 1;
+            (room.Game.DrawPile[drawIndex], room.Game.DrawPile[lastIndex]) =
+                (room.Game.DrawPile[lastIndex], room.Game.DrawPile[drawIndex]);
+            _store.SaveRoom(room);
+            _logger.LogWarning(
+                "Test console forced card {CardId} as the next draw in room {RoomCode}",
+                cardId,
+                room.Code);
+            return ServiceResult.Ok(room.Code);
+        }
+    }
+
     public RoomView? GetView(string roomCode, string viewerPlayerId)
     {
         lock (_gate)
@@ -640,6 +835,7 @@ public sealed class RoomService
             {
                 _rooms.Remove(closedRoom.RoomCode);
                 _store.DeleteRoom(closedRoom.RoomCode);
+                _roomCodes.Release(closedRoom.RoomCode, GameTypeIds.Uno);
                 _logger.LogInformation(
                     "Closed room {RoomCode} after {IdleMinutes} minutes without player activity",
                     closedRoom.RoomCode,
@@ -707,6 +903,11 @@ public sealed class RoomService
             roomSeats.GetValueOrDefault(player.PlayerId))).ToList();
         var myHand = game.Players.Single(player => player.PlayerId == viewerPlayerId)
             .Hand.Select(ToCardView).ToList();
+        var viewer = game.Players.Single(player => player.PlayerId == viewerPlayerId);
+        var playableCardIds = viewer.Hand
+            .Where(card => game.CurrentPlayerId == viewerPlayerId && game.CanPlay(card, viewer))
+            .Select(card => card.Id)
+            .ToList();
         var endVote = game.EndVote is null
             ? null
             : new EndVoteView(
@@ -735,8 +936,12 @@ public sealed class RoomService
             game.DrawPile.Count,
             game.PendingDrawCount,
             game.MustPlayAfterPenalty,
-            game.DrawnCardId,
+            game.HasDrawnThisTurn,
+            playableCardIds,
             game.UnoChallengeTargetPlayerIds,
+            UnoGame.UnoAnnouncementMilliseconds,
+            game.TurnSeconds,
+            game.TurnStartsUtc,
             game.TurnDeadlineUtc,
             game.WinnerId,
             game.EndReason,
@@ -769,6 +974,29 @@ public sealed class RoomService
         SaveUnsafe(room, playerActivity);
     }
 
+    private bool TryFinishEndVoteAfterDisconnectUnsafe(
+        RoomState room,
+        bool playerActivity = false)
+    {
+        if (room.Game is not { Status: MatchStatus.Playing, EndVote: not null })
+        {
+            return false;
+        }
+
+        var onlinePlayerIds = room.Players
+            .Where(player => player.Connected)
+            .Select(player => player.PlayerId)
+            .ToList();
+        var result = room.Game.ReevaluateEndVote(onlinePlayerIds);
+        if (!result.Success)
+        {
+            return false;
+        }
+
+        FinishActionUnsafe(room, playerActivity);
+        return true;
+    }
+
     private (RoomState? Room, UnoGame? Game) FindActiveGameUnsafe(string playerId)
     {
         var room = FindRoomForPlayerUnsafe(playerId);
@@ -789,22 +1017,6 @@ public sealed class RoomService
             room.LastPlayerActivityUtc = now;
         }
         _store.SaveRoom(room);
-    }
-
-    private string GenerateCodeUnsafe()
-    {
-        for (var attempt = 0; attempt < 100; attempt++)
-        {
-            var code = new string(Enumerable.Range(0, 6)
-                .Select(_ => RoomAlphabet[Random.Shared.Next(RoomAlphabet.Length)])
-                .ToArray());
-            if (!_rooms.ContainsKey(code))
-            {
-                return code;
-            }
-        }
-
-        throw new InvalidOperationException("Unable to generate a unique room code.");
     }
 
     private static RoomPlayer NewRoomPlayer(GuestIdentity guest, bool connected, int seatIndex) => new()
@@ -846,6 +1058,12 @@ public sealed class RoomService
         card.Color?.ToString().ToLowerInvariant(),
         card.Number);
 
+    private static TestConsoleCardView ToTestConsoleCard(UnoCard card) => new(
+        card.Id,
+        ToCamelCase(card.Kind.ToString()),
+        card.Color?.ToString().ToLowerInvariant(),
+        card.Number);
+
     private static string ToCamelCase(string value) =>
         char.ToLowerInvariant(value[0]) + value[1..];
 
@@ -856,8 +1074,9 @@ public sealed class RoomService
         "card_not_playable" => "这张牌现在不能打出。",
         "last_card_must_be_number" => "最后一张牌必须是数字牌，功能牌不能作为最后一张打出。",
         "color_required" => "万能牌必须选择一种颜色。",
-        "drawn_card_pending" => "请打出刚摸到的牌，或选择过牌。",
-        "nothing_to_pass" => "当前没有可以放弃的新摸牌。",
+        "post_draw_action_pending" => "本回合已经摸过牌，请打出任意合法牌或选择过牌。",
+        "nothing_to_pass" => "本回合尚未进行普通摸牌，不能过牌。",
+        "turn_not_started" => "UNO 特效结束后才会开始下一回合，请稍候。",
         "player_not_found" => "该玩家不在当前对局中。",
         "cannot_challenge_self" => "不能质疑自己。",
         "uno_challenge_unavailable" => "该玩家的质疑窗口已经结束。",

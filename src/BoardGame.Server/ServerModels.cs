@@ -67,6 +67,23 @@ public sealed record MonitorRoomView(
     DateTimeOffset LastPlayerActivityUtc,
     IReadOnlyList<MonitorRoomPlayerView> Players);
 
+public sealed record TestConsoleCardView(
+    string Id,
+    string Kind,
+    string? Color,
+    int? Number);
+
+public sealed record TestConsoleRoomView(
+    string Code,
+    string Status,
+    long Version,
+    string CurrentPlayerId,
+    string CurrentPlayerName,
+    int PendingDrawCount,
+    TestConsoleCardView TopCard,
+    TestConsoleCardView? NextDrawCard,
+    IReadOnlyList<TestConsoleCardView> AvailableDrawCards);
+
 public sealed record RoomMaintenanceResult(
     IReadOnlyList<string> TimedOutRoomCodes,
     IReadOnlyList<string> ExpiredEndVoteRoomCodes,
@@ -84,6 +101,29 @@ public sealed record ServiceResult(
 
     public static ServiceResult Ok(string roomCode, IReadOnlyList<string>? events = null) =>
         new(true, roomCode, Events: events);
+}
+
+public sealed record SocialInteractionView(
+    string InteractionId,
+    string Kind,
+    string SenderPlayerId,
+    string SenderName,
+    string TargetPlayerId,
+    string TargetName,
+    DateTimeOffset SentAtUtc);
+
+public sealed record SocialInteractionResult(
+    bool Success,
+    string? RoomCode = null,
+    SocialInteractionView? Interaction = null,
+    string? ErrorCode = null,
+    string? Message = null)
+{
+    public static SocialInteractionResult Fail(string code, string message) =>
+        new(false, ErrorCode: code, Message: message);
+
+    public static SocialInteractionResult Ok(string roomCode, SocialInteractionView interaction) =>
+        new(true, roomCode, interaction);
 }
 
 public sealed record CardView(string Id, string Kind, string? Color, int? Number);
@@ -127,8 +167,12 @@ public sealed record GameView(
     int DrawPileCount,
     int PendingDrawCount,
     bool MustPlayAfterPenalty,
-    string? DrawnCardId,
+    bool HasDrawnThisTurn,
+    IReadOnlyList<string> PlayableCardIds,
     IReadOnlyList<string> UnoChallengeTargetPlayerIds,
+    int UnoAnnouncementMilliseconds,
+    int TurnSeconds,
+    DateTimeOffset TurnStartsUtc,
     DateTimeOffset TurnDeadlineUtc,
     string? WinnerId,
     string? EndReason,
