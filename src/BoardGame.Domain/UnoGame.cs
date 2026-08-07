@@ -447,6 +447,26 @@ public sealed class UnoGame
         return GameActionResult.Ok("end_vote_expired");
     }
 
+    public GameActionResult EndByAdministrator()
+    {
+        if (Status != MatchStatus.Playing)
+        {
+            return GameActionResult.Fail("match_finished", "This match has already finished.");
+        }
+
+        Status = MatchStatus.Finished;
+        WinnerId = null;
+        EndReason = "admin";
+        PendingDrawCount = 0;
+        MustPlayAfterPenalty = false;
+        HasDrawnThisTurn = false;
+        LegacyDrawnCardId = null;
+        UnoChallengeTargetPlayerIds.Clear();
+        EndVote = null;
+        Version++;
+        return GameActionResult.Ok("match_ended_by_admin");
+    }
+
     private bool HasEveryRequiredEndVoteApproval(
         string? actingPlayerId,
         IReadOnlyCollection<string>? requiredPlayerIds)

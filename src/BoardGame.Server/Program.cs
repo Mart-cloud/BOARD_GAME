@@ -42,7 +42,7 @@ app.MapGet("/api/health", () => Results.Ok(new
     status = "ok",
     serverTimeUtc = DateTimeOffset.UtcNow,
     protocolVersion = 1,
-    webClientVersion = "20260807.1"
+    webClientVersion = "20260807.2"
 }));
 
 app.MapGet("/api/monitor/{accessKey}", (
@@ -99,6 +99,40 @@ app.MapGet("/monitor/{accessKey}", (
     return Results.File(
         Path.Combine(environment.WebRootPath, "monitor.html"),
         "text/html; charset=utf-8");
+});
+
+app.MapPost("/api/monitor/{accessKey}/rooms/{roomCode}/terminate", async (
+    string accessKey,
+    string roomCode,
+    HttpContext context,
+    IConfiguration configuration,
+    RoomService rooms,
+    SocketHub hub) =>
+{
+    if (!IsMonitorKey(accessKey, configuration))
+    {
+        return Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "no-store";
+    var result = rooms.EndMatchByAdministrator(roomCode);
+    if (!result.Success)
+    {
+        return result.ErrorCode == "room_not_found"
+            ? Results.NotFound(new { code = result.ErrorCode, message = result.Message })
+            : Results.Conflict(new { code = result.ErrorCode, message = result.Message });
+    }
+
+    await hub.BroadcastRoomAsync(
+        result.RoomCode!,
+        result.Events,
+        context.RequestAborted);
+    return Results.Ok(new
+    {
+        roomCode = result.RoomCode,
+        status = "finished",
+        endReason = "admin"
+    });
 });
 
 app.MapGet("/api/console/{accessKey}", (
@@ -183,7 +217,7 @@ app.MapPost("/api/guest", async (GuestRequest request, IdentityService identitie
         guest.Name,
         guest.AvatarId,
         protocolVersion = 1,
-        webClientVersion = "20260807.1"
+        webClientVersion = "20260807.2"
     });
 });
 

@@ -19,22 +19,54 @@ public sealed class SocketHub
 
     public async Task RegisterAsync(string playerId, WebSocket socket)
     {
-        if (_connections.TryGetValue(playerId, out var oldSocket) && oldSocket != socket)
+        WebSocket? oldSocket;
+        while (true)
         {
-            try
+            if (!_connections.TryGetValue(playerId, out oldSocket))
             {
-                await oldSocket.CloseAsync(
-                    WebSocketCloseStatus.PolicyViolation,
-                    "账号已在其他设备连接",
-                    CancellationToken.None);
+                if (_connections.TryAdd(playerId, socket))
+                {
+                    return;
+                }
+
+                continue;
             }
-            catch (WebSocketException)
+
+            if (oldSocket == socket)
             {
-                oldSocket.Abort();
+                return;
+            }
+
+            if (_connections.TryUpdate(playerId, socket, oldSocket))
+            {
+                break;
             }
         }
 
-        _connections[playerId] = socket;
+        // The new socket must become authoritative before the old close handshake.
+        // A browser refresh can abandon the old page before it acknowledges closure.
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            if (oldSocket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                await oldSocket.CloseOutputAsync(
+                    WebSocketCloseStatus.PolicyViolation,
+                    "连接已被新的页面替代",
+                    timeout.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            oldSocket.Abort();
+        }
+        catch (WebSocketException)
+        {
+            oldSocket.Abort();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     public void Unregister(string playerId, WebSocket socket)
@@ -79,7 +111,7 @@ public sealed class SocketHub
                 {
                     type = "room.snapshot",
                     serverTimeUtc = DateTimeOffset.UtcNow,
-                    webClientVersion = "20260807.1",
+                    webClientVersion = "20260807.2",
                     payload = view,
                     events = viewerEvents
                 }, cancellationToken);

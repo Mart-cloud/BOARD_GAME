@@ -61,4 +61,4 @@
 - `game.unoChallengeTargetPlayerIds`：当前仍处于漏喊 UNO 质疑窗口的玩家 ID；任意非目标玩家都可在任何回合通过 `game.challengeUno` 质疑。有效质疑结算后只移除被质疑玩家的 ID，其他玩家的质疑窗口继续独立有效。
 - `game.endVote`：活动中的提前结束投票，包含发起者、截止时间和已同意玩家；没有活动投票时为 `null`。只有 `game.players[].connected` 为 `true` 的玩家需要表决，掉线成员不阻塞投票通过。
 - `game.endRequestCooldownUntilUtc`：当前查看者再次允许发起投票的时间；每位玩家独立计算。
-- `game.endReason`：正常获胜为 `winner`，全员投票提前结束为 `vote`；投票结束时 `winnerId` 为 `null`。
+- `game.endReason`：正常获胜为 `winner`，在线成员投票提前结束为 `vote`，监管管理员终止为 `admin`；非获胜结束时 `winnerId` 为 `null`。

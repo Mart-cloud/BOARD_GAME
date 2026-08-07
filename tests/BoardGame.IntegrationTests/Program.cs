@@ -17,6 +17,8 @@ SocialInteractionsValidateKindsAndCooldown();
 Console.WriteLine("PASS  social interactions validate kinds without changing game state");
 DisconnectedPlayersDoNotBlockEndVote();
 Console.WriteLine("PASS  disconnected players do not block end-match votes");
+AdministratorEndsActiveMatchWithoutDeletingRoom();
+Console.WriteLine("PASS  administrator ends an active match without deleting its room");
 NewAvatarIdsAreAccepted();
 Console.WriteLine("PASS  new animal avatars are accepted by the server catalog");
 
@@ -29,13 +31,23 @@ using (var shellResponse = await http.GetAsync("/"))
     shellResponse.EnsureSuccessStatusCode();
     var shell = await shellResponse.Content.ReadAsStringAsync();
     if (shellResponse.Headers.CacheControl?.NoStore != true ||
-        !shell.Contains("/styles.css?v=20260807.1", StringComparison.Ordinal) ||
-        !shell.Contains("/app.js?v=20260807.1", StringComparison.Ordinal))
+        !shell.Contains("/styles.css?v=20260807.2", StringComparison.Ordinal) ||
+        !shell.Contains("/app.js?v=20260807.2", StringComparison.Ordinal))
     {
         throw new InvalidOperationException("The Web shell was cacheable or referenced unversioned assets.");
     }
 }
 Console.WriteLine("PASS  Web shell disables stale caches and references versioned assets");
+
+await RapidRefreshKeepsLatestConnectionInRoomAsync(http, baseUrl, suffix);
+Console.WriteLine("PASS  rapid refresh keeps the latest connection in its room");
+
+var monitorAccessKey = Environment.GetEnvironmentVariable("BOARD_GAME_TEST_MONITOR_KEY");
+if (!string.IsNullOrWhiteSpace(monitorAccessKey))
+{
+    await AdministratorEndpointEndsMatchAsync(http, baseUrl, suffix, monitorAccessKey);
+    Console.WriteLine("PASS  monitor administrator endpoint ends a match and broadcasts the result");
+}
 
 var hostIdentity = await CreateGuestAsync(http, $"房主-{suffix}", "cat");
 var guestIdentity = await CreateGuestAsync(http, $"玩家-{suffix}", "shark");
@@ -261,7 +273,7 @@ static bool HasClockMetadata(JsonElement root) =>
     serverTime.ValueKind == JsonValueKind.String &&
     DateTimeOffset.TryParse(serverTime.GetString(), out _) &&
     root.TryGetProperty("webClientVersion", out var version) &&
-    version.GetString() == "20260807.1";
+    version.GetString() == "20260807.2";
 
 static HashSet<string> EventNames(JsonElement root) =>
     root.TryGetProperty("events", out var events) && events.ValueKind == JsonValueKind.Array
@@ -286,6 +298,157 @@ static string? AvatarOf(JsonElement root, string playerId) =>
     root.GetProperty("payload").GetProperty("players").EnumerateArray()
         .Single(player => player.GetProperty("playerId").GetString() == playerId)
         .GetProperty("avatarId").GetString();
+
+static async Task RapidRefreshKeepsLatestConnectionInRoomAsync(
+    HttpClient http,
+    string baseUrl,
+    string suffix)
+{
+    var identity = await CreateGuestAsync(http, $"刷新-{suffix}", "penguin");
+    var observerIdentity = await CreateGuestAsync(http, $"刷新观察-{suffix}", "rabbit");
+    var connections = new List<TestClient>();
+    try
+    {
+        var first = await TestClient.ConnectAsync(baseUrl, identity);
+        connections.Add(first);
+        await first.ExpectAsync(root => TypeOf(root) == "connection.ready", "initial refresh-test connection");
+        var observer = await TestClient.ConnectAsync(baseUrl, observerIdentity);
+        connections.Add(observer);
+        await observer.ExpectAsync(root => TypeOf(root) == "connection.ready", "refresh-test observer connection");
+
+        await first.SendAsync("room.create", new { maxPlayers = 2 });
+        var created = await first.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot",
+            "refresh-test room creation");
+        var roomCode = created.GetProperty("payload").GetProperty("code").GetString()
+            ?? throw new InvalidOperationException("Refresh-test room code was missing.");
+        await observer.SendAsync("room.join", new { code = roomCode });
+        await observer.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot" && PlayerCount(root) == 2,
+            "observer joining refresh-test room");
+        await first.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot" && PlayerCount(root) == 2,
+            "refreshed player seeing observer join");
+        await first.SendAsync("room.ready", new { ready = true });
+        await observer.SendAsync("room.ready", new { ready = true });
+        await first.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot" && ReadyCount(root) == 2,
+            "refresh-test players ready");
+        await first.SendAsync("room.start", new { });
+        await first.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot" &&
+                    root.GetProperty("payload").GetProperty("status").GetString() == "playing",
+            "refresh-test match started");
+        await observer.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot" &&
+                    root.GetProperty("payload").GetProperty("status").GetString() == "playing",
+            "observer sees refresh-test match started");
+
+        TestClient latest = first;
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            latest = await TestClient.ConnectAsync(baseUrl, identity);
+            connections.Add(latest);
+        }
+
+        await latest.ExpectAsync(
+            root => TypeOf(root) == "connection.ready",
+            "latest connection.ready after rapid refreshes");
+        await Task.Delay(TimeSpan.FromMilliseconds(1200));
+        await latest.SendAsync("state.sync", new { });
+        var restored = await latest.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot" &&
+                    root.GetProperty("payload").GetProperty("code").GetString() == roomCode &&
+                    root.GetProperty("payload").GetProperty("status").GetString() == "playing",
+            "active match restored after rapid refreshes");
+        var me = restored.GetProperty("payload").GetProperty("players")
+            .EnumerateArray()
+            .Single(player => player.GetProperty("playerId").GetString() == identity.PlayerId);
+        if (!me.GetProperty("connected").GetBoolean())
+        {
+            throw new InvalidOperationException("The latest refreshed connection remained marked offline.");
+        }
+
+        var observerSnapshot = await observer.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot" &&
+                    root.GetProperty("payload").GetProperty("players").EnumerateArray()
+                        .Any(player => player.GetProperty("playerId").GetString() == identity.PlayerId &&
+                                       player.GetProperty("connected").GetBoolean()),
+            "observer seeing refreshed player online");
+        if (observerSnapshot.GetProperty("payload").GetProperty("status").GetString() != "playing")
+        {
+            throw new InvalidOperationException("Rapid refresh did not preserve the active match.");
+        }
+
+        await latest.SendAsync("room.leave", new { });
+    }
+    finally
+    {
+        foreach (var connection in connections.AsEnumerable().Reverse())
+        {
+            await connection.DisposeAsync();
+        }
+    }
+}
+
+static async Task AdministratorEndpointEndsMatchAsync(
+    HttpClient http,
+    string baseUrl,
+    string suffix,
+    string accessKey)
+{
+    var hostIdentity = await CreateGuestAsync(http, $"监管终止-{suffix}", "tiger");
+    var guestIdentity = await CreateGuestAsync(http, $"监管观察-{suffix}", "zebra");
+    await using var host = await TestClient.ConnectAsync(baseUrl, hostIdentity);
+    await using var guest = await TestClient.ConnectAsync(baseUrl, guestIdentity);
+    await host.ExpectAsync(root => TypeOf(root) == "connection.ready", "administrator-test host connection");
+    await guest.ExpectAsync(root => TypeOf(root) == "connection.ready", "administrator-test guest connection");
+
+    await host.SendAsync("room.create", new { maxPlayers = 2 });
+    var created = await host.ExpectAsync(root => TypeOf(root) == "room.snapshot", "administrator-test room");
+    var roomCode = created.GetProperty("payload").GetProperty("code").GetString()
+        ?? throw new InvalidOperationException("Administrator-test room code was missing.");
+    await guest.SendAsync("room.join", new { code = roomCode });
+    await guest.ExpectAsync(root => TypeOf(root) == "room.snapshot" && PlayerCount(root) == 2, "administrator-test join");
+    await host.ExpectAsync(root => TypeOf(root) == "room.snapshot" && PlayerCount(root) == 2, "host sees administrator-test join");
+    await host.SendAsync("room.ready", new { ready = true });
+    await guest.SendAsync("room.ready", new { ready = true });
+    await host.ExpectAsync(root => TypeOf(root) == "room.snapshot" && ReadyCount(root) == 2, "administrator-test ready");
+    await host.SendAsync("room.start", new { });
+    await host.ExpectAsync(
+        root => TypeOf(root) == "room.snapshot" && root.GetProperty("payload").GetProperty("status").GetString() == "playing",
+        "administrator-test match start");
+    await guest.ExpectAsync(
+        root => TypeOf(root) == "room.snapshot" && root.GetProperty("payload").GetProperty("status").GetString() == "playing",
+        "guest sees administrator-test match start");
+
+    using var unauthorized = await http.PostAsync(
+        $"/api/monitor/wrong-key/rooms/{Uri.EscapeDataString(roomCode)}/terminate",
+        null);
+    if (unauthorized.StatusCode != System.Net.HttpStatusCode.NotFound)
+    {
+        throw new InvalidOperationException("Administrator endpoint exposed room actions for an invalid key.");
+    }
+
+    using var response = await http.PostAsync(
+        $"/api/monitor/{Uri.EscapeDataString(accessKey)}/rooms/{Uri.EscapeDataString(roomCode)}/terminate",
+        null);
+    response.EnsureSuccessStatusCode();
+
+    foreach (var client in new[] { host, guest })
+    {
+        var finished = await client.ExpectAsync(
+            root => TypeOf(root) == "room.snapshot" &&
+                    root.GetProperty("payload").GetProperty("status").GetString() == "finished" &&
+                    root.GetProperty("payload").GetProperty("game").GetProperty("endReason").GetString() == "admin" &&
+                    IsNullOrMissing(root.GetProperty("payload").GetProperty("game"), "winnerId"),
+            "administrator termination broadcast");
+        if (finished.GetProperty("payload").GetProperty("players").GetArrayLength() != 2)
+        {
+            throw new InvalidOperationException("Administrator termination deleted room members.");
+        }
+    }
+}
 
 static bool IsNullOrMissing(JsonElement element, string propertyName) =>
     !element.TryGetProperty(propertyName, out var value) || value.ValueKind == JsonValueKind.Null;
@@ -545,6 +708,46 @@ static string CreateStartedRoom(RoomService rooms, IReadOnlyList<BoardGame.Serve
         throw new InvalidOperationException("Failed to start end-vote test match.");
     }
     return roomCode;
+}
+
+static void AdministratorEndsActiveMatchWithoutDeletingRoom()
+{
+    var contentRoot = Path.Combine(AppContext.BaseDirectory, $"admin-end-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(contentRoot);
+    try
+    {
+        var rooms = new RoomService(
+            new FileStore(new TestWebHostEnvironment(contentRoot)),
+            new ConfigurationBuilder().Build(),
+            NullLogger<RoomService>.Instance);
+        var players = Enumerable.Range(1, 2)
+            .Select(index => new BoardGame.Server.GuestIdentity
+            {
+                PlayerId = $"admin-end-player-{index}",
+                Token = $"admin-end-token-{index}",
+                Name = $"Admin End Player {index}",
+                LastSeenUtc = DateTimeOffset.UtcNow
+            })
+            .ToList();
+        var roomCode = CreateStartedRoom(rooms, players);
+
+        var result = rooms.EndMatchByAdministrator(roomCode.ToLowerInvariant());
+        var view = rooms.GetView(roomCode, players[0].PlayerId);
+        var repeated = rooms.EndMatchByAdministrator(roomCode);
+        if (!result.Success || result.Events?.Contains("match_ended_by_admin") != true ||
+            view is null || view.Status != "finished" || view.Game?.Status != "finished" ||
+            view.Game.EndReason != "admin" || view.Game.WinnerId is not null ||
+            view.Players.Any(player => player.Ready) ||
+            rooms.GetRoomCode(players[0].PlayerId) != roomCode ||
+            repeated.Success || repeated.ErrorCode != "match_not_playing")
+        {
+            throw new InvalidOperationException("Administrator match termination did not preserve the finished room correctly.");
+        }
+    }
+    finally
+    {
+        Directory.Delete(contentRoot, true);
+    }
 }
 
 static void TestRoomHarnessControlsCards()

@@ -3,7 +3,7 @@
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const testAdapter = globalThis.boardGameTestAdapter || null;
-const WEB_CLIENT_VERSION = '20260807.1';
+const WEB_CLIENT_VERSION = '20260807.2';
 
 const AVATARS = [
   ['snake', '蛇'], ['crab', '螃蟹'], ['horse', '马'], ['donkey', '驴'],
@@ -99,6 +99,7 @@ const eventMessages = {
   end_vote_rejected: '结束本局投票未通过。',
   end_vote_expired: '结束本局投票已超时。',
   match_ended_by_vote: '所有玩家同意，本局提前结束。',
+  match_ended_by_admin: '管理员已终止本局。',
   rematch_prepared: '新一局房间已经准备好。'
 };
 
@@ -365,6 +366,7 @@ async function authenticate(name, avatarId, forceNew = false) {
   localStorage.setItem('boardGameName', appState.guest.name);
   localStorage.setItem('boardGameAvatar', appState.guest.avatarId);
   updateProfile();
+  appState.shouldReconnect = true;
   connectSocket();
   if (!appState.room && !views.boot.hidden) showView('home');
 }
@@ -392,10 +394,15 @@ function connectSocket() {
   });
 
   socket.addEventListener('message', event => handleServerMessage(JSON.parse(event.data)));
-  socket.addEventListener('close', () => {
+  socket.addEventListener('close', event => {
     clearTimeout(appState.connectionTimer);
     if (appState.socket !== socket) return;
     setConnection('offline', '已离线');
+    if (event.code === 1008) {
+      appState.shouldReconnect = false;
+      toast('此页面的连接已被新的游戏页面替代。', true);
+      return;
+    }
     if (appState.shouldReconnect) scheduleReconnect();
   });
   socket.addEventListener('error', () => socket.close());
@@ -765,11 +772,16 @@ function renderGame(room) {
       const winner = game.players.find(player => player.playerId === game.winnerId);
       const didWin = game.winnerId === room.myPlayerId;
       const endedByVote = game.endReason === 'vote';
-      $('#resultMark').textContent = endedByVote ? '×' : didWin ? '1' : '✓';
-      $('#resultTitle').textContent = endedByVote ? '本局提前结束' : didWin ? '你赢了' : `${winner?.name || '玩家'} 获胜`;
-      $('#resultText').textContent = endedByVote
-        ? '所有玩家同意结束，本局没有获胜者。'
-        : didWin ? '手牌清空，漂亮的一局。' : '本局已经结束，请退出房间或准备下一局。';
+      const endedByAdmin = game.endReason === 'admin';
+      $('#resultMark').textContent = endedByVote || endedByAdmin ? '×' : didWin ? '1' : '✓';
+      $('#resultTitle').textContent = endedByAdmin
+        ? '管理员已终止本局'
+        : endedByVote ? '本局提前结束' : didWin ? '你赢了' : `${winner?.name || '玩家'} 获胜`;
+      $('#resultText').textContent = endedByAdmin
+        ? '本局由管理员终止，没有获胜者。你可以退出房间或准备下一局。'
+        : endedByVote
+          ? '所有在线玩家同意结束，本局没有获胜者。'
+          : didWin ? '手牌清空，漂亮的一局。' : '本局已经结束，请退出房间或准备下一局。';
       $$('dialog[open]').forEach(dialog => dialog.close());
       $('#resultDialog').showModal();
     }

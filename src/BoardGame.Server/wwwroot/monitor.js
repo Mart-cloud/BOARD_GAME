@@ -75,6 +75,27 @@ async function copyRoomCode(code, button) {
   }, 1200);
 }
 
+async function terminateRoom(room, button) {
+  const confirmed = window.confirm(
+    `确定要终止房间 ${room.code} 当前正在进行的对局吗？\n\n本局将没有获胜者，房间和成员会继续保留。`);
+  if (!confirmed) return;
+
+  button.disabled = true;
+  button.textContent = '终止中...';
+  try {
+    const response = await fetch(
+      `/api/monitor/${encodeURIComponent(accessKey)}/rooms/${encodeURIComponent(room.code)}/terminate`,
+      { method: 'POST', headers: { Accept: 'application/json' } });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.message || `HTTP ${response.status}`);
+    await refresh();
+  } catch (error) {
+    window.alert(`终止房间失败：${error.message}`);
+    button.disabled = false;
+    button.textContent = '终止对局';
+  }
+}
+
 function renderOverview(data) {
   const counts = { waiting: 0, playing: 0, finished: 0 };
   data.rooms.forEach(room => { counts[room.status] = (counts[room.status] || 0) + 1; });
@@ -121,6 +142,9 @@ function renderRooms(data) {
     status.textContent = statusLabels[room.status] || room.status;
     status.classList.add(`is-${room.status}`);
     item.querySelector('.room-activity').textContent = `活动于 ${relativeTime(room.lastPlayerActivityUtc)}`;
+    const terminateButton = item.querySelector('.terminate-room-button');
+    terminateButton.hidden = room.status !== 'playing';
+    terminateButton.addEventListener('click', () => terminateRoom(room, terminateButton));
     item.querySelector('.room-player-count').textContent = `${room.players.length} / ${room.maxPlayers}`;
     item.querySelector('.room-created').textContent = formatTime(room.createdUtc);
     item.querySelector('.room-updated').textContent = formatTime(room.updatedUtc);

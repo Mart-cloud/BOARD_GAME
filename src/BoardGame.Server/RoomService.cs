@@ -710,6 +710,37 @@ public sealed class RoomService
         }
     }
 
+    public ServiceResult EndMatchByAdministrator(string? requestedRoomCode)
+    {
+        lock (_gate)
+        {
+            var roomCode = NormalizeCode(requestedRoomCode);
+            if (!_rooms.TryGetValue(roomCode, out var room))
+            {
+                return ServiceResult.Fail("room_not_found", "没有找到这个房间。");
+            }
+
+            if (room.Status != RoomStatus.Playing ||
+                room.Game is not { Status: MatchStatus.Playing })
+            {
+                return ServiceResult.Fail("match_not_playing", "该房间当前没有进行中的对局。");
+            }
+
+            var action = room.Game.EndByAdministrator();
+            if (!action.Success)
+            {
+                return ServiceResult.Fail(action.ErrorCode!, action.Message!);
+            }
+
+            FinishActionUnsafe(room, playerActivity: true);
+            _logger.LogWarning(
+                "Administrator ended match {MatchId} in room {RoomCode}",
+                room.Game.MatchId,
+                room.Code);
+            return ServiceResult.Ok(room.Code, action.Events);
+        }
+    }
+
     public ServiceResult ForceNextDrawCard(string? requestedRoomCode, string? cardId)
     {
         lock (_gate)
