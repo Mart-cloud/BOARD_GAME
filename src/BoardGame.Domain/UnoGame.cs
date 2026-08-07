@@ -323,7 +323,10 @@ public sealed class UnoGame
             : GameActionResult.Ok(challengeEvent, "draw_pile_exhausted");
     }
 
-    public GameActionResult RequestEndMatch(string playerId, DateTimeOffset? now = null)
+    public GameActionResult RequestEndMatch(
+        string playerId,
+        DateTimeOffset? now = null,
+        IReadOnlyCollection<string>? requiredPlayerIds = null)
     {
         if (Status != MatchStatus.Playing)
         {
@@ -357,6 +360,14 @@ public sealed class UnoGame
             DeadlineUtc = deadline
         };
         EndRequestCooldownUntilUtc[playerId] = deadline;
+
+        if (HasEveryRequiredEndVoteApproval(playerId, requiredPlayerIds))
+        {
+            FinishByEndVote();
+            Version++;
+            return GameActionResult.Ok("end_vote_started", "match_ended_by_vote");
+        }
+
         Version++;
         return GameActionResult.Ok("end_vote_started");
     }
@@ -364,7 +375,8 @@ public sealed class UnoGame
     public GameActionResult VoteToEndMatch(
         string playerId,
         bool approve,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        IReadOnlyCollection<string>? requiredPlayerIds = null)
     {
         if (Status != MatchStatus.Playing)
         {
@@ -395,23 +407,32 @@ public sealed class UnoGame
         }
 
         EndVote.ApprovedPlayerIds.Add(playerId);
-        if (Players.All(player => EndVote.ApprovedPlayerIds.Contains(player.PlayerId)))
+        if (HasEveryRequiredEndVoteApproval(playerId, requiredPlayerIds))
         {
-            Status = MatchStatus.Finished;
-            WinnerId = null;
-            EndReason = "vote";
-            PendingDrawCount = 0;
-            MustPlayAfterPenalty = false;
-            HasDrawnThisTurn = false;
-            LegacyDrawnCardId = null;
-            UnoChallengeTargetPlayerIds.Clear();
-            EndVote = null;
+            FinishByEndVote();
             Version++;
             return GameActionResult.Ok("end_vote_approved", "match_ended_by_vote");
         }
 
         Version++;
         return GameActionResult.Ok("end_vote_approved");
+    }
+
+    public GameActionResult ReevaluateEndVote(IReadOnlyCollection<string> requiredPlayerIds)
+    {
+        if (Status != MatchStatus.Playing || EndVote is null)
+        {
+            return GameActionResult.Fail("end_vote_unavailable", "There is no active end-match vote.");
+        }
+
+        if (!HasEveryRequiredEndVoteApproval(null, requiredPlayerIds))
+        {
+            return GameActionResult.Fail("end_vote_pending", "Online players still need to vote.");
+        }
+
+        FinishByEndVote();
+        Version++;
+        return GameActionResult.Ok("match_ended_by_vote");
     }
 
     public GameActionResult ExpireEndVote(DateTimeOffset now)
@@ -424,6 +445,35 @@ public sealed class UnoGame
         EndVote = null;
         Version++;
         return GameActionResult.Ok("end_vote_expired");
+    }
+
+    private bool HasEveryRequiredEndVoteApproval(
+        string? actingPlayerId,
+        IReadOnlyCollection<string>? requiredPlayerIds)
+    {
+        var required = requiredPlayerIds is null
+            ? Players.Select(player => player.PlayerId)
+            : requiredPlayerIds.Where(playerId => Players.Any(player => player.PlayerId == playerId));
+        if (actingPlayerId is not null)
+        {
+            required = required.Append(actingPlayerId);
+        }
+
+        return required.Distinct(StringComparer.Ordinal)
+            .All(playerId => EndVote!.ApprovedPlayerIds.Contains(playerId));
+    }
+
+    private void FinishByEndVote()
+    {
+        Status = MatchStatus.Finished;
+        WinnerId = null;
+        EndReason = "vote";
+        PendingDrawCount = 0;
+        MustPlayAfterPenalty = false;
+        HasDrawnThisTurn = false;
+        LegacyDrawnCardId = null;
+        UnoChallengeTargetPlayerIds.Clear();
+        EndVote = null;
     }
 
     public GameActionResult DrawCard(

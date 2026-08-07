@@ -25,7 +25,7 @@ public static class SocketProtocol
         {
             type = "connection.ready",
             serverTimeUtc = DateTimeOffset.UtcNow,
-            webClientVersion = "20260806.1",
+            webClientVersion = "20260807.1",
             payload = new { guest.PlayerId, guest.Name, guest.AvatarId }
         }, cancellationToken);
 

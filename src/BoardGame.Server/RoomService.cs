@@ -454,7 +454,13 @@ public sealed class RoomService
                 return ServiceResult.Fail("version_conflict", "游戏状态已更新，正在同步最新状态。");
             }
 
-            var action = gameResult.Game.RequestEndMatch(playerId);
+            var onlinePlayerIds = gameResult.Room.Players
+                .Where(player => player.Connected)
+                .Select(player => player.PlayerId)
+                .ToList();
+            var action = gameResult.Game.RequestEndMatch(
+                playerId,
+                requiredPlayerIds: onlinePlayerIds);
             if (!action.Success)
             {
                 return ServiceResult.Fail(action.ErrorCode!, TranslateGameError(action));
@@ -480,7 +486,14 @@ public sealed class RoomService
                 return ServiceResult.Fail("version_conflict", "游戏状态已更新，正在同步最新状态。");
             }
 
-            var action = gameResult.Game.VoteToEndMatch(playerId, approve);
+            var onlinePlayerIds = gameResult.Room.Players
+                .Where(player => player.Connected)
+                .Select(player => player.PlayerId)
+                .ToList();
+            var action = gameResult.Game.VoteToEndMatch(
+                playerId,
+                approve,
+                requiredPlayerIds: onlinePlayerIds);
             if (!action.Success)
             {
                 return ServiceResult.Fail(action.ErrorCode!, TranslateGameError(action));
@@ -533,7 +546,10 @@ public sealed class RoomService
                 var player = room.Players.Single(candidate => candidate.PlayerId == playerId);
                 player.Connected = false;
                 player.Ready = false;
-                SaveUnsafe(room, playerActivity: true);
+                if (!TryFinishEndVoteAfterDisconnectUnsafe(room, playerActivity: true))
+                {
+                    SaveUnsafe(room, playerActivity: true);
+                }
                 return ServiceResult.Ok(roomCode, ["player_disconnected"]);
             }
 
@@ -570,6 +586,12 @@ public sealed class RoomService
 
             player.Connected = connected;
             player.LastSeenUtc = DateTimeOffset.UtcNow;
+
+            if (!connected && TryFinishEndVoteAfterDisconnectUnsafe(room))
+            {
+                return room.Code;
+            }
+
             SaveUnsafe(room, playerActivity: connected);
             return room.Code;
         }
@@ -902,6 +924,29 @@ public sealed class RoomService
         }
 
         SaveUnsafe(room, playerActivity);
+    }
+
+    private bool TryFinishEndVoteAfterDisconnectUnsafe(
+        RoomState room,
+        bool playerActivity = false)
+    {
+        if (room.Game is not { Status: MatchStatus.Playing, EndVote: not null })
+        {
+            return false;
+        }
+
+        var onlinePlayerIds = room.Players
+            .Where(player => player.Connected)
+            .Select(player => player.PlayerId)
+            .ToList();
+        var result = room.Game.ReevaluateEndVote(onlinePlayerIds);
+        if (!result.Success)
+        {
+            return false;
+        }
+
+        FinishActionUnsafe(room, playerActivity);
+        return true;
     }
 
     private (RoomState? Room, UnoGame? Game) FindActiveGameUnsafe(string playerId)

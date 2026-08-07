@@ -15,6 +15,8 @@ GameEventsRemainPublicWithoutDrawPlayabilityHints();
 Console.WriteLine("PASS  public game events include UNO without draw playability hints");
 SocialInteractionsValidateKindsAndCooldown();
 Console.WriteLine("PASS  social interactions validate kinds without changing game state");
+DisconnectedPlayersDoNotBlockEndVote();
+Console.WriteLine("PASS  disconnected players do not block end-match votes");
 NewAvatarIdsAreAccepted();
 Console.WriteLine("PASS  new animal avatars are accepted by the server catalog");
 
@@ -27,8 +29,8 @@ using (var shellResponse = await http.GetAsync("/"))
     shellResponse.EnsureSuccessStatusCode();
     var shell = await shellResponse.Content.ReadAsStringAsync();
     if (shellResponse.Headers.CacheControl?.NoStore != true ||
-        !shell.Contains("/styles.css?v=20260806.1", StringComparison.Ordinal) ||
-        !shell.Contains("/app.js?v=20260806.1", StringComparison.Ordinal))
+        !shell.Contains("/styles.css?v=20260807.1", StringComparison.Ordinal) ||
+        !shell.Contains("/app.js?v=20260807.1", StringComparison.Ordinal))
     {
         throw new InvalidOperationException("The Web shell was cacheable or referenced unversioned assets.");
     }
@@ -259,7 +261,7 @@ static bool HasClockMetadata(JsonElement root) =>
     serverTime.ValueKind == JsonValueKind.String &&
     DateTimeOffset.TryParse(serverTime.GetString(), out _) &&
     root.TryGetProperty("webClientVersion", out var version) &&
-    version.GetString() == "20260806.1";
+    version.GetString() == "20260807.1";
 
 static HashSet<string> EventNames(JsonElement root) =>
     root.TryGetProperty("events", out var events) && events.ValueKind == JsonValueKind.Array
@@ -439,6 +441,110 @@ static void SocialInteractionsValidateKindsAndCooldown()
     {
         Directory.Delete(contentRoot, true);
     }
+}
+
+static void DisconnectedPlayersDoNotBlockEndVote()
+{
+    var contentRoot = Path.Combine(AppContext.BaseDirectory, $"offline-vote-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(contentRoot);
+    try
+    {
+        var rooms = new RoomService(
+            new FileStore(new TestWebHostEnvironment(contentRoot)),
+            new ConfigurationBuilder().Build(),
+            NullLogger<RoomService>.Instance);
+
+        var players = Enumerable.Range(1, 6)
+            .Select(index => new BoardGame.Server.GuestIdentity
+            {
+                PlayerId = $"vote-player-{index}",
+                Token = $"vote-token-{index}",
+                Name = $"Vote Player {index}",
+                LastSeenUtc = DateTimeOffset.UtcNow
+            })
+            .ToList();
+
+        var firstRoomCode = CreateStartedRoom(rooms, players.Take(3).ToList());
+        rooms.SetConnected(players[2].PlayerId, false);
+        var firstVersion = rooms.GetView(firstRoomCode, players[0].PlayerId)!.Game!.Version;
+        var request = rooms.RequestEndMatch(players[0].PlayerId, firstVersion);
+        var voteVersion = rooms.GetView(firstRoomCode, players[0].PlayerId)!.Game!.Version;
+        var vote = rooms.VoteToEndMatch(players[1].PlayerId, true, voteVersion);
+        var firstFinished = rooms.GetView(firstRoomCode, players[0].PlayerId)!;
+        if (!request.Success || !vote.Success ||
+            firstFinished.Status != "finished" ||
+            firstFinished.Game?.EndReason != "vote" ||
+            firstFinished.Game.WinnerId is not null)
+        {
+            throw new InvalidOperationException("A player who was already offline blocked the end-match vote.");
+        }
+
+        var secondRoomPlayers = players.Skip(3).Take(3).ToList();
+        var secondRoomCode = CreateStartedRoom(rooms, secondRoomPlayers);
+        var secondVersion = rooms.GetView(secondRoomCode, secondRoomPlayers[0].PlayerId)!.Game!.Version;
+        rooms.RequestEndMatch(secondRoomPlayers[0].PlayerId, secondVersion);
+        var secondVoteVersion = rooms.GetView(secondRoomCode, secondRoomPlayers[0].PlayerId)!.Game!.Version;
+        rooms.VoteToEndMatch(secondRoomPlayers[1].PlayerId, true, secondVoteVersion);
+        var pending = rooms.GetView(secondRoomCode, secondRoomPlayers[0].PlayerId)!;
+        if (pending.Status != "playing" || pending.Game?.EndVote is null)
+        {
+            throw new InvalidOperationException("The vote ended before the remaining online player disconnected.");
+        }
+
+        rooms.SetConnected(secondRoomPlayers[2].PlayerId, false);
+        var secondFinished = rooms.GetView(secondRoomCode, secondRoomPlayers[0].PlayerId)!;
+        if (secondFinished.Status != "finished" ||
+            secondFinished.Game?.EndReason != "vote" ||
+            secondFinished.Game.WinnerId is not null)
+        {
+            throw new InvalidOperationException("A player disconnecting during a vote continued to block it.");
+        }
+
+        var leavePlayers = Enumerable.Range(7, 3)
+            .Select(index => new BoardGame.Server.GuestIdentity
+            {
+                PlayerId = $"vote-player-{index}",
+                Token = $"vote-token-{index}",
+                Name = $"Vote Player {index}",
+                LastSeenUtc = DateTimeOffset.UtcNow
+            })
+            .ToList();
+        var leaveRoomCode = CreateStartedRoom(rooms, leavePlayers);
+        var leaveVersion = rooms.GetView(leaveRoomCode, leavePlayers[0].PlayerId)!.Game!.Version;
+        rooms.RequestEndMatch(leavePlayers[0].PlayerId, leaveVersion);
+        var leaveVoteVersion = rooms.GetView(leaveRoomCode, leavePlayers[0].PlayerId)!.Game!.Version;
+        rooms.VoteToEndMatch(leavePlayers[1].PlayerId, true, leaveVoteVersion);
+        rooms.LeaveRoom(leavePlayers[2].PlayerId);
+        var leaveFinished = rooms.GetView(leaveRoomCode, leavePlayers[0].PlayerId)!;
+        if (leaveFinished.Status != "finished" || leaveFinished.Game?.EndReason != "vote")
+        {
+            throw new InvalidOperationException("A player leaving during a vote continued to block it.");
+        }
+    }
+    finally
+    {
+        Directory.Delete(contentRoot, true);
+    }
+}
+
+static string CreateStartedRoom(RoomService rooms, IReadOnlyList<BoardGame.Server.GuestIdentity> players)
+{
+    var roomCode = rooms.CreateRoom(players[0], players.Count).RoomCode
+        ?? throw new InvalidOperationException("Failed to create end-vote test room.");
+    foreach (var player in players.Skip(1))
+    {
+        rooms.JoinRoom(player, roomCode);
+    }
+    foreach (var player in players)
+    {
+        rooms.SetReady(player.PlayerId, true);
+    }
+    var started = rooms.StartMatch(players[0].PlayerId);
+    if (!started.Success)
+    {
+        throw new InvalidOperationException("Failed to start end-vote test match.");
+    }
+    return roomCode;
 }
 
 static void TestRoomHarnessControlsCards()

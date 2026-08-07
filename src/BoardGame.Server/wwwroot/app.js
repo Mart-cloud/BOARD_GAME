@@ -3,7 +3,7 @@
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const testAdapter = globalThis.boardGameTestAdapter || null;
-const WEB_CLIENT_VERSION = '20260806.1';
+const WEB_CLIENT_VERSION = '20260807.1';
 
 const AVATARS = [
   ['snake', '蛇'], ['crab', '螃蟹'], ['horse', '马'], ['donkey', '驴'],
@@ -839,7 +839,11 @@ function renderGameSettings(room) {
       const name = document.createElement('span');
       name.textContent = player.name;
       const state = document.createElement('strong');
-      state.textContent = approved.has(player.playerId) ? '已同意' : '等待投票';
+      state.textContent = approved.has(player.playerId)
+        ? '已同意'
+        : player.connected
+          ? '等待投票'
+          : '离线，无需投票';
       row.append(name, state);
       playerList.append(row);
     });

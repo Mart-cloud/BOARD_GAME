@@ -42,7 +42,7 @@ app.MapGet("/api/health", () => Results.Ok(new
     status = "ok",
     serverTimeUtc = DateTimeOffset.UtcNow,
     protocolVersion = 1,
-    webClientVersion = "20260806.1"
+    webClientVersion = "20260807.1"
 }));
 
 app.MapGet("/api/monitor/{accessKey}", (
@@ -183,7 +183,7 @@ app.MapPost("/api/guest", async (GuestRequest request, IdentityService identitie
         guest.Name,
         guest.AvatarId,
         protocolVersion = 1,
-        webClientVersion = "20260806.1"
+        webClientVersion = "20260807.1"
     });
 });
 
