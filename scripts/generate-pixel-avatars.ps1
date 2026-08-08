@@ -6,8 +6,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 $webOutput = Join-Path $ProjectRoot 'src\BoardGame.Server\wwwroot\assets\avatars'
-$unityOutput = Join-Path $ProjectRoot 'client-unity\Assets\Resources\Avatars'
-New-Item -ItemType Directory -Path $webOutput, $unityOutput -Force | Out-Null
+New-Item -ItemType Directory -Path $webOutput -Force | Out-Null
 
 $scale = 4
 $ink = '#17202A'
@@ -189,7 +188,6 @@ function Draw-Avatar([string]$id) {
     $path = Join-Path $webOutput ($id + '.png')
     try { $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png) }
     finally { $graphics.Dispose(); $bitmap.Dispose() }
-    Copy-Item -LiteralPath $path -Destination (Join-Path $unityOutput ($id + '.png')) -Force
 }
 
 $avatars = @(
@@ -198,4 +196,4 @@ $avatars = @(
 )
 
 foreach ($avatar in $avatars) { Draw-Avatar $avatar }
-Write-Output "Generated $($avatars.Count) pixel avatars in $webOutput and $unityOutput."
+Write-Output "Generated $($avatars.Count) pixel avatars in $webOutput."

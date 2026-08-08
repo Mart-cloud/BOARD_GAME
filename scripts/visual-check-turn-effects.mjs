@@ -21,42 +21,12 @@ try {
   await page.waitForTimeout(220);
 
   const assets = await page.evaluate(() => ({
-    style: document.querySelector('link[href^="/styles.css"]').getAttribute('href'),
-    script: document.querySelector('script[src^="/app.js"]').getAttribute('src')
+    style: document.querySelector('link[href^="/games/uno/styles.css"]').getAttribute('href'),
+    script: document.querySelector('script[src^="/games/uno/app.js"]').getAttribute('src')
   }));
   if (!assets.style.includes('?v=') || !assets.script.includes('?v=')) {
     throw new Error(`Test room assets are not versioned: ${JSON.stringify(assets)}`);
   }
-
-  const avatarAssets = await page.evaluate(async () => {
-    const expected = {
-      capybara: '卡皮巴拉（水豚）',
-      penguin: '企鹅',
-      rabbit: '兔子',
-      cockroach: '蟑螂'
-    };
-    const results = [];
-    for (const [id, label] of Object.entries(expected)) {
-      const inputs = [...document.querySelectorAll(`input[type="radio"][value="${id}"]`)];
-      const images = inputs.map(input => input.closest('.avatar-option')?.querySelector('img'));
-      await Promise.all(images.filter(Boolean).map(image => image.decode()));
-      results.push({
-        id,
-        label,
-        pickerCount: inputs.length,
-        titleMatches: inputs.every(input => input.closest('.avatar-option')?.title === label),
-        imagesValid: images.length === 2 && images.every(image =>
-          image?.naturalWidth === 64 && image?.naturalHeight === 64 && image.alt === label)
-      });
-    }
-    return results;
-  });
-  if (avatarAssets.some(avatar => avatar.pickerCount !== 2 || !avatar.titleMatches || !avatar.imagesValid)) {
-    throw new Error(`New avatar assets are not wired into both pickers: ${JSON.stringify(avatarAssets)}`);
-  }
-  await page.locator('#identityDialog').evaluate(dialog => dialog.showModal());
-  await page.screenshot({ path: path.join(output, 'avatar-picker-expanded-desktop.png') });
-  await page.locator('#identityDialog').evaluate(dialog => dialog.close());
 
   await page.locator('#testConsoleToggle').click();
   await page.locator('#testConsolePanel.is-open').waitFor();
@@ -237,7 +207,7 @@ try {
   });
   if (unoDesktop.volume !== .7 || unoDesktop.effectCount !== 1 || unoDesktop.rayCount !== 12 ||
       !unoDesktop.label.includes('UNO!') || unoDesktop.animation !== 'uno-comic-burst' ||
-      unoDesktop.animationDuration !== '2.304s' || !unoDesktop.audioUrl.endsWith('/assets/audio/uno.wav') ||
+      unoDesktop.animationDuration !== '2.304s' || !unoDesktop.audioUrl.endsWith('/games/uno/assets/audio/uno.wav') ||
       Math.abs(unoDesktop.audioDuration - 2.304) > .02 || unoDesktop.audioCurrentTime <= 0 ||
       unoDesktop.audioPaused || !unoDesktop.inside) {
     throw new Error(`UNO desktop preview is invalid: ${JSON.stringify(unoDesktop)}`);
@@ -467,7 +437,7 @@ try {
   await page.screenshot({ path: path.join(output, 'turn-indicators-mobile.png') });
   await page.screenshot({ path: path.join(output, 'uno-comic-mobile.png') });
 
-  console.log(JSON.stringify({ assets, avatarAssets, consoleLayout, tableColors, penaltyIndicatorStarted, penaltyIndicatorStacked, normal, normalBreathe, critical, criticalBreathe, preview, reversed, unoDesktop, unoIntermission, turnAfterUno, drawPenalty, drawNormal, splitDrawPlan, splitDrawBefore, splitDrawShuffle, splitDrawAfter, automaticSplitBefore, automaticSplitAfter, mobile, penaltyIndicatorMobile, unoMobile, screenshots: output }, null, 2));
+  console.log(JSON.stringify({ assets, consoleLayout, tableColors, penaltyIndicatorStarted, penaltyIndicatorStacked, normal, normalBreathe, critical, criticalBreathe, preview, reversed, unoDesktop, unoIntermission, turnAfterUno, drawPenalty, drawNormal, splitDrawPlan, splitDrawBefore, splitDrawShuffle, splitDrawAfter, automaticSplitBefore, automaticSplitAfter, mobile, penaltyIndicatorMobile, unoMobile, screenshots: output }, null, 2));
   await context.close();
 } finally {
   await browser.close();

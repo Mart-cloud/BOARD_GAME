@@ -33,9 +33,10 @@ using (var shellResponse = await http.GetAsync("/"))
     shellResponse.EnsureSuccessStatusCode();
     var shell = await shellResponse.Content.ReadAsStringAsync();
     if (shellResponse.Headers.CacheControl?.NoStore != true ||
-        !shell.Contains("/lobby.css?v=20260808.1", StringComparison.Ordinal) ||
-        !shell.Contains("/lobby.js?v=20260808.1", StringComparison.Ordinal) ||
+        !shell.Contains("/platform/lobby.css?v=20260808.1", StringComparison.Ordinal) ||
+        !shell.Contains("/platform/lobby.js?v=20260808.1", StringComparison.Ordinal) ||
         !shell.Contains("href=\"/uno\"", StringComparison.Ordinal) ||
+        !shell.Contains("href=\"/who-is-bull-king\"", StringComparison.Ordinal) ||
         !shell.Contains("id=\"lobbyJoinForm\"", StringComparison.Ordinal) ||
         !shell.Contains("id=\"lobbyIdentityDialog\"", StringComparison.Ordinal))
     {
@@ -44,13 +45,31 @@ using (var shellResponse = await http.GetAsync("/"))
 }
 Console.WriteLine("PASS  game lobby disables stale caches and links to UNO");
 
+using (var bullKingResponse = await http.GetAsync("/who-is-bull-king"))
+{
+    bullKingResponse.EnsureSuccessStatusCode();
+    var shell = await bullKingResponse.Content.ReadAsStringAsync();
+    if (bullKingResponse.Headers.CacheControl?.NoStore != true ||
+        !shell.Contains("创建谁是牛头王牌桌", StringComparison.Ordinal) ||
+        shell.Contains("id=\"joinForm\"", StringComparison.Ordinal) ||
+        !shell.Contains("/games/who-is-bull-king/ws", StringComparison.Ordinal) ||
+        !shell.Contains("/platform/realtime.js?v=20260808.1", StringComparison.Ordinal) ||
+        shell.Contains("id=\"exitGameButton\"", StringComparison.Ordinal) ||
+        !shell.Contains("id=\"requestEndGameButton\"", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("The Who Is Bull King shell exposed an in-game join or identity flow.");
+    }
+}
+Console.WriteLine("PASS  Who Is Bull King shell uses the platform room and identity flow");
+
 using (var unoResponse = await http.GetAsync("/uno"))
 {
     unoResponse.EnsureSuccessStatusCode();
     var unoShell = await unoResponse.Content.ReadAsStringAsync();
     if (unoResponse.Headers.CacheControl?.NoStore != true ||
-        !unoShell.Contains("/styles.css?v=20260808.1", StringComparison.Ordinal) ||
-        !unoShell.Contains("/app.js?v=20260808.1", StringComparison.Ordinal) ||
+        !unoShell.Contains("/games/uno/styles.css?v=20260808.1", StringComparison.Ordinal) ||
+        !unoShell.Contains("/games/uno/app.js?v=20260808.1", StringComparison.Ordinal) ||
+        !unoShell.Contains("/platform/realtime.js?v=20260808.1", StringComparison.Ordinal) ||
         !unoShell.Contains("id=\"unoRulesTitle\"", StringComparison.Ordinal) ||
         unoShell.Contains("id=\"joinForm\"", StringComparison.Ordinal) ||
         unoShell.Contains("id=\"identityDialog\"", StringComparison.Ordinal))
@@ -958,7 +977,7 @@ internal sealed class TestClient : IAsyncDisposable
     {
         var client = new TestClient();
         var uri = new Uri(baseUrl.Replace("http://", "ws://", StringComparison.OrdinalIgnoreCase)
-            .Replace("https://", "wss://", StringComparison.OrdinalIgnoreCase) + $"/ws?token={identity.Token}");
+            .Replace("https://", "wss://", StringComparison.OrdinalIgnoreCase) + $"/games/uno/ws?token={identity.Token}");
         await client._socket.ConnectAsync(uri, CancellationToken.None);
         return client;
     }

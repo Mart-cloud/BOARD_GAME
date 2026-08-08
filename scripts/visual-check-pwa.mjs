@@ -93,7 +93,7 @@ async function connectGuest(name) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name })
   }).then(response => response.json());
-  const guestSocket = new WebSocket(`ws://127.0.0.1:5080/ws?token=${encodeURIComponent(identity.token)}`);
+  const guestSocket = new WebSocket(`ws://127.0.0.1:5080/games/uno/ws?token=${encodeURIComponent(identity.token)}`);
   await new Promise((resolve, reject) => {
     guestSocket.addEventListener('open', resolve, { once: true });
     guestSocket.addEventListener('error', reject, { once: true });

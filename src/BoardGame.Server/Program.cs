@@ -1,4 +1,6 @@
 using BoardGame.Server;
+using BoardGame.Server.Games.Uno;
+using BoardGame.Server.Games.WhoIsBullKing;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -6,10 +8,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<FileStore>();
 builder.Services.AddSingleton<RoomCodeRegistry>();
 builder.Services.AddSingleton<IdentityService>();
-builder.Services.AddSingleton<RoomService>();
-builder.Services.AddSingleton<SocketHub>();
-builder.Services.AddSingleton<TestRoomService>();
-builder.Services.AddHostedService<GameTimerService>();
+builder.Services.AddUnoGame();
+builder.Services.AddWhoIsBullKingGame();
 
 var app = builder.Build();
 app.Use(async (context, next) =>
@@ -38,11 +38,7 @@ app.UseWebSockets(new WebSocketOptions
 });
 
 app.MapGet("/", (IWebHostEnvironment environment) => Results.File(
-    Path.Combine(environment.WebRootPath, "lobby.html"),
-    "text/html; charset=utf-8"));
-
-app.MapGet("/uno", (IWebHostEnvironment environment) => Results.File(
-    Path.Combine(environment.WebRootPath, "index.html"),
+    Path.Combine(environment.WebRootPath, "platform", "lobby.html"),
     "text/html; charset=utf-8"));
 
 app.MapGet("/api/rooms/{roomCode}", (string roomCode, RoomCodeRegistry roomCodes) =>
@@ -224,7 +220,12 @@ app.MapGet("/console/{accessKey}", (
         "text/html; charset=utf-8");
 });
 
-app.MapPost("/api/guest", async (GuestRequest request, IdentityService identities, RoomService rooms, SocketHub hub) =>
+app.MapPost("/api/guest", async (
+    GuestRequest request,
+    IdentityService identities,
+    RoomService rooms,
+    SocketHub hub,
+    WhoIsBullKingService bullKing) =>
 {
     var guest = identities.GetOrCreate(request.Token, request.Name, request.AvatarId);
     var roomCode = rooms.UpdatePlayerIdentity(guest.PlayerId, guest.Name, guest.AvatarId);
@@ -232,6 +233,7 @@ app.MapPost("/api/guest", async (GuestRequest request, IdentityService identitie
     {
         await hub.BroadcastRoomAsync(roomCode);
     }
+    await bullKing.UpdateIdentityAsync(guest);
     return Results.Ok(new
     {
         guest.PlayerId,
@@ -243,33 +245,8 @@ app.MapPost("/api/guest", async (GuestRequest request, IdentityService identitie
     });
 });
 
-app.Map("/ws", async context =>
-{
-    if (!context.WebSockets.IsWebSocketRequest)
-    {
-        context.Response.StatusCode = StatusCodes.Status400BadRequest;
-        return;
-    }
-
-    var token = context.Request.Query["token"].ToString();
-    var identity = context.RequestServices.GetRequiredService<IdentityService>().FindByToken(token);
-    if (identity is null)
-    {
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        return;
-    }
-
-    var socket = await context.WebSockets.AcceptWebSocketAsync();
-    await SocketProtocol.RunAsync(
-        socket,
-        identity,
-        context.RequestServices.GetRequiredService<SocketHub>(),
-        context.RequestServices.GetRequiredService<RoomService>(),
-        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("WebSocket"),
-        context.RequestAborted);
-});
-
-app.MapTestRoomEndpoints();
+app.MapUnoGame();
+app.MapWhoIsBullKingGame();
 
 app.MapFallback(() => Results.Redirect("/"));
 app.Run();

@@ -3,9 +3,11 @@
     <TargetFramework>net8.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../BoardGame.Domain/BoardGame.Domain.csproj" />
+    <ProjectReference Include="../BoardGame.Common/BoardGame.Common.csproj" />
+    <ProjectReference Include="../BoardGame.Games.Uno/BoardGame.Games.Uno.csproj" />
+    <ProjectReference Include="../BoardGame.Games.WhoIsBullKing/BoardGame.Games.WhoIsBullKing.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="TestRoom\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Games\Uno\TestRoom\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

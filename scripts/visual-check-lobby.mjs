@@ -85,14 +85,15 @@ try {
     if (report.title !== '好友牌局 - 游戏大厅' || report.h1 !== '今晚玩什么？') {
       throw new Error(`Unexpected lobby content: ${JSON.stringify(report)}`);
     }
-    if (report.gameCount !== 3 || report.playableLinks.length !== 1 || report.playableLinks[0] !== '/uno') {
+    if (report.gameCount !== 4 || report.playableLinks.length !== 2 ||
+        report.playableLinks[0] !== '/uno' || report.playableLinks[1] !== '/who-is-bull-king') {
       throw new Error(`Invalid game availability: ${JSON.stringify(report)}`);
     }
     if (report.horizontalOverflow.length || report.textOverflow.length || report.documentWidth > viewport.width) {
       throw new Error(`Lobby layout overflow: ${JSON.stringify(report)}`);
     }
     await page.screenshot({ path: path.join(output, `lobby-${viewport.name}.png`), fullPage: true });
-    await page.locator('.game-card-link').click();
+    await page.locator('.game-card-link[href="/uno"]').click();
     await page.waitForURL(`${serverUrl}/uno`);
     await page.locator('#homeView').waitFor({ state: 'visible' });
     const unoReport = await page.evaluate(() => ({
