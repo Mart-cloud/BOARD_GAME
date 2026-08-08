@@ -12,20 +12,6 @@ artifacts/
 *.user
 *.suo
 
-# Unity generated state and builds
-client-unity/[Ll]ibrary/
-client-unity/[Tt]emp/
-client-unity/[Oo]bj/
-client-unity/[Ll]ogs/
-client-unity/[Uu]ser[Ss]ettings/
-client-unity/[Mm]emoryCaptures/
-client-unity/[Rr]ecordings/
-client-unity/.utmp/
-client-unity/Build/
-client-unity/Builds/
-client-unity/*.csproj
-client-unity/*.sln
-
 # Generated deployment and visual verification artifacts
 deploy/*.log
 deploy/*.tar.gz

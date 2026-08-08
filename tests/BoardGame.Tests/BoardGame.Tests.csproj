@@ -4,7 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/BoardGame.Domain/BoardGame.Domain.csproj" />
+    <ProjectReference Include="../../src/BoardGame.Common/BoardGame.Common.csproj" />
+    <ProjectReference Include="../../src/BoardGame.Games.Uno/BoardGame.Games.Uno.csproj" />
   </ItemGroup>
 </Project>
-

@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#171a20">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="好友牌局">
+  <title>UNO - 好友牌局</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/app-icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/app-icon.svg">
+  <link rel="stylesheet" href="/games/uno/styles.css?v=20260808.1">
+</head>
+<body>
+  <div id="app">
+    <header class="app-bar">
+      <button id="brandButton" class="brand" type="button" aria-label="返回大厅">
+        <span class="brand-back" aria-hidden="true">←</span>
+        <img src="/assets/app-icon.svg" alt="">
+        <span class="brand-copy"><strong>UNO</strong><small>返回游戏大厅</small></span>
+      </button>
+      <div class="app-actions">
+        <span id="connectionState" class="connection is-offline">
+          <i></i><span>连接中</span>
+        </span>
+        <button id="profileButton" class="profile-button" type="button" title="玩家设置">
+          <img id="profileAvatar" src="/assets/avatars/cat.png" alt="">
+          <strong id="profileName">游客</strong>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section id="bootView" class="view boot-view">
+        <div class="loading-mark"><span></span><span></span><span></span><span></span></div>
+        <p>正在准备 UNO 牌桌</p>
+      </section>
+
+      <section id="homeView" class="view home-view" hidden>
+        <div class="home-copy">
+          <p class="eyebrow">PRIVATE GAME NIGHT</p>
+          <h1>今晚，来一局 UNO。</h1>
+          <p>创建房间，把六位房间码发给朋友，Windows、Android 和 iPhone 都能直接加入。</p>
+          <div class="rule-strip" aria-label="当前游戏规则">
+            <span>UNO</span><span>2-10 人</span><span>自由换座</span><span>+2 / +4 累计</span>
+          </div>
+        </div>
+
+        <div class="home-actions">
+          <section class="action-panel create-panel">
+            <div>
+              <p class="panel-kicker">新牌局</p>
+              <h2>创建私人房间</h2>
+              <p>房主等待所有人准备后开始。</p>
+            </div>
+            <label class="field-label" for="maxPlayers">人数上限</label>
+            <div id="maxPlayers" class="number-stepper" role="group" aria-label="人数上限">
+              <button id="decreasePlayers" type="button" title="减少人数" aria-label="减少人数">−</button>
+              <output id="maxPlayersValue">4 人</output>
+              <button id="increasePlayers" type="button" title="增加人数" aria-label="增加人数">+</button>
+            </div>
+            <button id="createRoomButton" class="primary-button" type="button">创建房间</button>
+          </section>
+
+          <section class="action-panel rules-panel" aria-labelledby="unoRulesTitle">
+            <div>
+              <p class="panel-kicker">朋友规则</p>
+              <h2 id="unoRulesTitle">开局前快速看一眼</h2>
+            </div>
+            <ol class="rules-list">
+              <li><span>01</span><p><strong>颜色、数字或功能相同即可出牌</strong><small>万能牌不受当前颜色限制，并由出牌者指定新颜色。</small></p></li>
+              <li><span>02</span><p><strong>罚牌可以继续累计</strong><small>+2 可接任意颜色的 +2 或 +4；+4 只能继续接 +4。</small></p></li>
+              <li><span>03</span><p><strong>最后一张必须是数字牌</strong><small>只剩一张牌时记得声明 UNO，否则可能被其他玩家质疑。</small></p></li>
+            </ol>
+          </section>
+        </div>
+      </section>
+
+      <section id="roomView" class="view room-view" hidden>
+        <div class="room-heading">
+          <div>
+            <p class="eyebrow">WAITING ROOM</p>
+            <h1>选好座位再开局</h1>
+          </div>
+          <div class="room-code-block">
+            <span>房间码</span>
+            <div class="room-code-value">
+              <strong id="waitingRoomCode">------</strong>
+              <button id="copyRoomCode" class="copy-code-button" type="button" title="复制房间码" aria-label="复制房间码"><span aria-hidden="true">⧉</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="room-layout">
+          <section class="seats-section">
+            <div class="section-heading">
+              <h2>玩家</h2>
+              <span id="seatCount">0 / 4</span>
+            </div>
+            <div id="seatList" class="seat-list"></div>
+          </section>
+
+          <aside class="room-controls">
+            <div class="rule-summary">
+              <span class="uno-badge">UNO</span>
+              <div><strong>朋友规则</strong><small>最后一张须为数字牌；漏喊 UNO 由其他玩家质疑</small></div>
+            </div>
+            <div class="control-notice" id="roomNotice">等待其他玩家加入并准备。</div>
+            <button id="readyButton" class="primary-button" type="button">准备</button>
+            <button id="startButton" class="secondary-button" type="button" hidden>开始游戏</button>
+            <button id="leaveRoomButton" class="text-button danger" type="button">离开房间</button>
+          </aside>
+        </div>
+      </section>
+
+      <section id="gameView" class="view game-view" hidden>
+        <div id="gameTable" class="game-table" data-active-color="red">
+          <div class="table-status">
+            <div id="turnBadge" class="turn-badge">等待回合</div>
+            <div class="timer" aria-label="回合倒计时"><span id="timerValue">45</span><small>秒</small></div>
+          </div>
+
+          <button id="gameSettingsButton" class="game-settings-button" type="button" title="对局设置" aria-label="打开对局设置">⚙</button>
+
+          <div id="turnAnnouncement" class="turn-announcement" aria-live="polite" aria-atomic="true"></div>
+          <div id="gameEffects" class="game-effects" aria-hidden="true"></div>
+
+          <div id="opponents" class="opponents"></div>
+
+          <div class="center-piles">
+            <div id="pendingDrawIndicator" class="pending-draw-indicator" role="status" aria-live="polite" aria-atomic="true" hidden>
+              <span>累计罚牌</span>
+              <strong id="pendingDrawValue">+0</strong>
+            </div>
+            <button id="drawPile" class="card pile-card" type="button" title="摸一张牌">
+              <span class="card-back-mark">BG</span>
+              <small id="drawCount">0</small>
+            </button>
+            <div id="discardStage" class="discard-stage">
+              <div id="discardHistory" class="discard-history" aria-hidden="true"></div>
+              <div id="discardPile" class="card discard-card" aria-label="当前牌"></div>
+            </div>
+          </div>
+
+          <div class="game-meta">
+            <div class="game-state-indicators" aria-label="出牌方向">
+              <span id="directionLabel" class="direction-indicator" role="img" aria-label="出牌方向：向右侧玩家推进" title="出牌方向：向右侧玩家推进">↺</span>
+            </div>
+            <div class="game-room-code">
+              <span id="gameRoomCode">房间 ------</span>
+              <button id="copyGameRoomCode" class="copy-code-button" type="button" title="复制房间码" aria-label="复制房间码"><span aria-hidden="true">⧉</span></button>
+            </div>
+          </div>
+
+          <div class="player-zone">
+            <div class="player-action-row">
+              <label class="uno-toggle">
+                <input id="declareUno" type="checkbox">
+                <span>UNO!</span>
+              </label>
+              <p id="actionHint">等待其他玩家操作</p>
+              <button id="passTurnButton" class="secondary-button compact" type="button" hidden disabled>过</button>
+              <button id="playCardButton" class="primary-button compact" type="button" disabled>出牌</button>
+            </div>
+            <div id="hand" class="hand" aria-label="我的手牌"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="socialMenu" class="social-menu" role="dialog" aria-labelledby="socialMenuTitle" hidden>
+      <header>
+        <strong id="socialMenuTitle">与玩家互动</strong>
+        <button id="closeSocialMenu" type="button" title="关闭" aria-label="关闭互动菜单">×</button>
+      </header>
+      <div class="social-actions">
+        <button type="button" data-social-kind="egg"><span aria-hidden="true">🥚</span>砸鸡蛋</button>
+        <button type="button" data-social-kind="tomato"><span aria-hidden="true">🍅</span>扔番茄</button>
+        <button type="button" data-social-kind="rose"><span aria-hidden="true">🌹</span>献玫瑰</button>
+      </div>
+    </div>
+
+    <div id="toastRegion" class="toast-region" aria-live="polite"></div>
+
+    <dialog id="colorDialog" class="dialog color-dialog">
+      <div class="dialog-header">
+        <div><p class="eyebrow">WILD CARD</p><h2>选择颜色</h2></div>
+        <button class="icon-button" data-close-dialog type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="color-options">
+        <button type="button" data-color="red"><i></i><span>红色</span></button>
+        <button type="button" data-color="yellow"><i></i><span>黄色</span></button>
+        <button type="button" data-color="green"><i></i><span>绿色</span></button>
+        <button type="button" data-color="blue"><i></i><span>蓝色</span></button>
+      </div>
+    </dialog>
+
+    <dialog id="gameSettingsDialog" class="dialog game-settings-dialog">
+      <div class="dialog-header">
+        <div><p class="eyebrow">GAME SETTINGS</p><h2>对局设置</h2></div>
+        <button class="icon-button" data-close-dialog type="button" aria-label="关闭">×</button>
+      </div>
+      <section class="settings-section">
+        <div class="setting-heading"><strong>游戏音量</strong><output id="volumeValue" for="volumeSlider">70%</output></div>
+        <input id="volumeSlider" class="volume-slider" type="range" min="0" max="100" step="1" value="70" aria-label="游戏音量">
+      </section>
+      <section class="settings-section end-vote-section">
+        <div class="setting-heading"><strong>提前结束</strong><span id="endVoteCountdown"></span></div>
+        <p id="endVoteStatus">当前没有结束投票。</p>
+        <div id="endVotePlayers" class="end-vote-players"></div>
+        <button id="requestEndButton" class="secondary-button danger-button" type="button">请求结束本局</button>
+        <div id="endVoteActions" class="end-vote-actions" hidden>
+          <button id="approveEndButton" class="primary-button" type="button">同意结束</button>
+          <button id="rejectEndButton" class="secondary-button" type="button">拒绝</button>
+        </div>
+      </section>
+    </dialog>
+
+    <dialog id="resultDialog" class="dialog result-dialog">
+      <div id="resultMark" class="result-mark">1</div>
+      <p class="eyebrow">MATCH COMPLETE</p>
+      <h2 id="resultTitle">本局结束</h2>
+      <p id="resultText"></p>
+      <p id="resultReadyState" class="result-ready-state">0 / 0 已准备</p>
+      <div class="result-actions">
+        <button id="resultLeaveButton" class="secondary-button danger-button" type="button">退出房间</button>
+        <button id="resultReadyButton" class="primary-button" type="button">准备</button>
+        <button id="resultStartButton" class="secondary-button" type="button" hidden disabled>开始游戏</button>
+      </div>
+    </dialog>
+  </div>
+  <script src="/platform/realtime.js?v=20260808.1" defer></script>
+  <script src="/games/uno/app.js?v=20260808.1" defer></script>
+</body>
+</html>

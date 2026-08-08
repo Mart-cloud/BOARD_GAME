@@ -1,5 +1,5 @@
-const CACHE = 'board-game-shell-v34';
-const SHELL = ['/', '/uno', '/lobby.css?v=20260808.1', '/lobby.js?v=20260808.1', '/styles.css?v=20260808.1', '/app.js?v=20260808.1', '/manifest.webmanifest', '/assets/app-icon.svg', '/assets/audio/uno.wav'];
+const CACHE = 'board-game-shell-v40';
+const SHELL = ['/', '/uno', '/who-is-bull-king', '/platform/lobby.css?v=20260808.1', '/platform/lobby.js?v=20260808.1', '/platform/realtime.js?v=20260808.1', '/games/uno/styles.css?v=20260808.1', '/games/uno/app.js?v=20260808.1', '/games/who-is-bull-king/index.html', '/manifest.webmanifest', '/assets/app-icon.svg', '/games/uno/assets/audio/uno.wav'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
@@ -14,7 +14,7 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET' || event.request.url.includes('/api/') || event.request.url.includes('/ws')) return;
+  if (event.request.method !== 'GET' || event.request.url.includes('/api/') || event.request.url.includes('/ws') || event.request.url.includes('/who-is-bull-king?join=')) return;
   event.respondWith(
     fetch(event.request)
       .then(response => {

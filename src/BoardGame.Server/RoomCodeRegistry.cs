@@ -117,6 +117,29 @@ public sealed class RoomCodeRegistry
         }
     }
 
+    public void ReleaseAll(string gameTypeId)
+    {
+        ValidateGameTypeId(gameTypeId);
+        lock (_gate)
+        {
+            var removed = _reservations
+                .Where(reservation => string.Equals(reservation.Value, gameTypeId, StringComparison.Ordinal))
+                .Select(reservation => reservation.Key)
+                .ToList();
+            if (removed.Count == 0) return;
+            foreach (var code in removed) _reservations.Remove(code);
+            try
+            {
+                PersistUnsafe();
+            }
+            catch
+            {
+                foreach (var code in removed) _reservations[code] = gameTypeId;
+                throw;
+            }
+        }
+    }
+
     private void PersistUnsafe() => _store.SaveRoomCodeReservations(_reservations);
 
     private static string GenerateCode() => new(

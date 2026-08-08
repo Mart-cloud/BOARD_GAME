@@ -1,4 +1,4 @@
-using BoardGame.Domain;
+using BoardGame.Games.Uno;
 
 namespace BoardGame.Server;
 

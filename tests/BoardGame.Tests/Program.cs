@@ -1,4 +1,5 @@
-using BoardGame.Domain;
+using BoardGame.Common;
+using BoardGame.Games.Uno;
 
 var tests = new (string Name, Action Run)[]
 {
@@ -36,7 +37,8 @@ var tests = new (string Name, Action Run)[]
     ("end-match request cooldown is per player", EndRequestCooldownIsPerPlayer),
     ("all players must approve an early end", UnanimousEndVoteFinishesWithoutWinner),
     ("rejecting an end vote keeps the match running", RejectingEndVoteKeepsMatchRunning),
-    ("an end vote expires after twenty seconds", EndVoteExpiresAfterTwentySeconds),
+    ("an end vote expires after thirty seconds", EndVoteExpiresAfterThirtySeconds),
+    ("shared realtime policy requires at least one approval", SharedRealtimePolicyRequiresApproval),
     ("two-player reverse gives the same player another turn", ReverseInTwoPlayerGame),
     ("automated match reaches a winner", AutomatedMatchFinishes)
 };
@@ -768,19 +770,26 @@ static void RejectingEndVoteKeepsMatchRunning()
     True(game.EndVote is null);
 }
 
-static void EndVoteExpiresAfterTwentySeconds()
+static void EndVoteExpiresAfterThirtySeconds()
 {
     var game = ControlledGame();
     var now = DateTimeOffset.Parse("2026-01-01T00:02:00Z");
     True(game.RequestEndMatch("player-1", now).Success);
 
-    False(game.ExpireEndVote(now.AddSeconds(19)).Success);
-    var result = game.ExpireEndVote(now.AddSeconds(20));
+    False(game.ExpireEndVote(now.AddSeconds(29)).Success);
+    var result = game.ExpireEndVote(now.AddSeconds(30));
 
     True(result.Success);
     True(result.Events!.Contains("end_vote_expired"));
     Equal(MatchStatus.Playing, game.Status);
     True(game.EndVote is null);
+}
+
+static void SharedRealtimePolicyRequiresApproval()
+{
+    False(RealtimePolicy.HasUnanimousApproval([], Array.Empty<string>()));
+    False(RealtimePolicy.HasUnanimousApproval(["a", "b"], ["a"]));
+    True(RealtimePolicy.HasUnanimousApproval(["a", "b", "a"], ["a", "b"]));
 }
 
 static void AutomatedMatchFinishes()
