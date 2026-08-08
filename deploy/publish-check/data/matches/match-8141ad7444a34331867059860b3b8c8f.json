@@ -1,0 +1,725 @@
+{
+  "code": "A26APD",
+  "hostPlayerId": "player-04df1a368a8142d3939bb4538abf60df",
+  "maxPlayers": 10,
+  "status": 2,
+  "players": [
+    {
+      "playerId": "player-04df1a368a8142d3939bb4538abf60df",
+      "name": "\u623F\u4E3B-a9dd42",
+      "avatarId": "cat",
+      "ready": false,
+      "connected": true,
+      "lastSeenUtc": "2026-08-08T03:34:57.9065299+00:00",
+      "seatIndex": 1
+    },
+    {
+      "playerId": "player-a881b064c96645e9bd03c84b0df54d3d",
+      "name": "\u73A9\u5BB6-a9dd42",
+      "avatarId": "shark",
+      "ready": false,
+      "connected": true,
+      "lastSeenUtc": "2026-08-08T03:34:57.9135475+00:00",
+      "seatIndex": 0
+    }
+  ],
+  "game": {
+    "matchId": "match-8141ad7444a34331867059860b3b8c8f",
+    "players": [
+      {
+        "playerId": "player-a881b064c96645e9bd03c84b0df54d3d",
+        "name": "\u73A9\u5BB6-a9dd42",
+        "hand": [
+          {
+            "id": "card-051",
+            "kind": 0,
+            "color": 2,
+            "number": 1
+          },
+          {
+            "id": "card-036",
+            "kind": 0,
+            "color": 1,
+            "number": 6
+          },
+          {
+            "id": "card-068",
+            "kind": 0,
+            "color": 2,
+            "number": 9
+          },
+          {
+            "id": "card-095",
+            "kind": 2,
+            "color": 3,
+            "number": null
+          },
+          {
+            "id": "card-010",
+            "kind": 0,
+            "color": 0,
+            "number": 5
+          },
+          {
+            "id": "card-094",
+            "kind": 1,
+            "color": 3,
+            "number": null
+          },
+          {
+            "id": "card-028",
+            "kind": 0,
+            "color": 1,
+            "number": 2
+          },
+          {
+            "id": "card-071",
+            "kind": 3,
+            "color": 2,
+            "number": null
+          }
+        ]
+      },
+      {
+        "playerId": "player-04df1a368a8142d3939bb4538abf60df",
+        "name": "\u623F\u4E3B-a9dd42",
+        "hand": [
+          {
+            "id": "card-022",
+            "kind": 1,
+            "color": 0,
+            "number": null
+          },
+          {
+            "id": "card-031",
+            "kind": 0,
+            "color": 1,
+            "number": 3
+          },
+          {
+            "id": "card-021",
+            "kind": 3,
+            "color": 0,
+            "number": null
+          },
+          {
+            "id": "card-038",
+            "kind": 0,
+            "color": 1,
+            "number": 7
+          },
+          {
+            "id": "card-082",
+            "kind": 0,
+            "color": 3,
+            "number": 4
+          },
+          {
+            "id": "card-030",
+            "kind": 0,
+            "color": 1,
+            "number": 3
+          },
+          {
+            "id": "card-008",
+            "kind": 0,
+            "color": 0,
+            "number": 4
+          }
+        ]
+      }
+    ],
+    "drawPile": [
+      {
+        "id": "card-057",
+        "kind": 0,
+        "color": 2,
+        "number": 4
+      },
+      {
+        "id": "card-032",
+        "kind": 0,
+        "color": 1,
+        "number": 4
+      },
+      {
+        "id": "card-058",
+        "kind": 0,
+        "color": 2,
+        "number": 4
+      },
+      {
+        "id": "card-040",
+        "kind": 0,
+        "color": 1,
+        "number": 8
+      },
+      {
+        "id": "card-047",
+        "kind": 1,
+        "color": 1,
+        "number": null
+      },
+      {
+        "id": "card-080",
+        "kind": 0,
+        "color": 3,
+        "number": 3
+      },
+      {
+        "id": "card-052",
+        "kind": 0,
+        "color": 2,
+        "number": 1
+      },
+      {
+        "id": "card-013",
+        "kind": 0,
+        "color": 0,
+        "number": 7
+      },
+      {
+        "id": "card-091",
+        "kind": 0,
+        "color": 3,
+        "number": 8
+      },
+      {
+        "id": "card-048",
+        "kind": 2,
+        "color": 1,
+        "number": null
+      },
+      {
+        "id": "card-087",
+        "kind": 0,
+        "color": 3,
+        "number": 6
+      },
+      {
+        "id": "card-078",
+        "kind": 0,
+        "color": 3,
+        "number": 2
+      },
+      {
+        "id": "card-015",
+        "kind": 0,
+        "color": 0,
+        "number": 8
+      },
+      {
+        "id": "card-046",
+        "kind": 3,
+        "color": 1,
+        "number": null
+      },
+      {
+        "id": "card-083",
+        "kind": 0,
+        "color": 3,
+        "number": 4
+      },
+      {
+        "id": "card-018",
+        "kind": 0,
+        "color": 0,
+        "number": 9
+      },
+      {
+        "id": "card-070",
+        "kind": 2,
+        "color": 2,
+        "number": null
+      },
+      {
+        "id": "card-097",
+        "kind": 1,
+        "color": 3,
+        "number": null
+      },
+      {
+        "id": "card-064",
+        "kind": 0,
+        "color": 2,
+        "number": 7
+      },
+      {
+        "id": "card-050",
+        "kind": 0,
+        "color": 2,
+        "number": 0
+      },
+      {
+        "id": "card-103",
+        "kind": 5,
+        "color": null,
+        "number": null
+      },
+      {
+        "id": "card-000",
+        "kind": 0,
+        "color": 0,
+        "number": 0
+      },
+      {
+        "id": "card-060",
+        "kind": 0,
+        "color": 2,
+        "number": 5
+      },
+      {
+        "id": "card-054",
+        "kind": 0,
+        "color": 2,
+        "number": 2
+      },
+      {
+        "id": "card-065",
+        "kind": 0,
+        "color": 2,
+        "number": 8
+      },
+      {
+        "id": "card-066",
+        "kind": 0,
+        "color": 2,
+        "number": 8
+      },
+      {
+        "id": "card-056",
+        "kind": 0,
+        "color": 2,
+        "number": 3
+      },
+      {
+        "id": "card-035",
+        "kind": 0,
+        "color": 1,
+        "number": 5
+      },
+      {
+        "id": "card-106",
+        "kind": 4,
+        "color": null,
+        "number": null
+      },
+      {
+        "id": "card-077",
+        "kind": 0,
+        "color": 3,
+        "number": 1
+      },
+      {
+        "id": "card-055",
+        "kind": 0,
+        "color": 2,
+        "number": 3
+      },
+      {
+        "id": "card-041",
+        "kind": 0,
+        "color": 1,
+        "number": 8
+      },
+      {
+        "id": "card-090",
+        "kind": 0,
+        "color": 3,
+        "number": 8
+      },
+      {
+        "id": "card-042",
+        "kind": 0,
+        "color": 1,
+        "number": 9
+      },
+      {
+        "id": "card-107",
+        "kind": 5,
+        "color": null,
+        "number": null
+      },
+      {
+        "id": "card-027",
+        "kind": 0,
+        "color": 1,
+        "number": 1
+      },
+      {
+        "id": "card-039",
+        "kind": 0,
+        "color": 1,
+        "number": 7
+      },
+      {
+        "id": "card-081",
+        "kind": 0,
+        "color": 3,
+        "number": 3
+      },
+      {
+        "id": "card-063",
+        "kind": 0,
+        "color": 2,
+        "number": 7
+      },
+      {
+        "id": "card-079",
+        "kind": 0,
+        "color": 3,
+        "number": 2
+      },
+      {
+        "id": "card-088",
+        "kind": 0,
+        "color": 3,
+        "number": 7
+      },
+      {
+        "id": "card-059",
+        "kind": 0,
+        "color": 2,
+        "number": 5
+      },
+      {
+        "id": "card-085",
+        "kind": 0,
+        "color": 3,
+        "number": 5
+      },
+      {
+        "id": "card-025",
+        "kind": 0,
+        "color": 1,
+        "number": 0
+      },
+      {
+        "id": "card-084",
+        "kind": 0,
+        "color": 3,
+        "number": 5
+      },
+      {
+        "id": "card-101",
+        "kind": 5,
+        "color": null,
+        "number": null
+      },
+      {
+        "id": "card-006",
+        "kind": 0,
+        "color": 0,
+        "number": 3
+      },
+      {
+        "id": "card-102",
+        "kind": 4,
+        "color": null,
+        "number": null
+      },
+      {
+        "id": "card-005",
+        "kind": 0,
+        "color": 0,
+        "number": 3
+      },
+      {
+        "id": "card-017",
+        "kind": 0,
+        "color": 0,
+        "number": 9
+      },
+      {
+        "id": "card-043",
+        "kind": 0,
+        "color": 1,
+        "number": 9
+      },
+      {
+        "id": "card-044",
+        "kind": 1,
+        "color": 1,
+        "number": null
+      },
+      {
+        "id": "card-074",
+        "kind": 3,
+        "color": 2,
+        "number": null
+      },
+      {
+        "id": "card-072",
+        "kind": 1,
+        "color": 2,
+        "number": null
+      },
+      {
+        "id": "card-024",
+        "kind": 3,
+        "color": 0,
+        "number": null
+      },
+      {
+        "id": "card-100",
+        "kind": 4,
+        "color": null,
+        "number": null
+      },
+      {
+        "id": "card-073",
+        "kind": 2,
+        "color": 2,
+        "number": null
+      },
+      {
+        "id": "card-061",
+        "kind": 0,
+        "color": 2,
+        "number": 6
+      },
+      {
+        "id": "card-004",
+        "kind": 0,
+        "color": 0,
+        "number": 2
+      },
+      {
+        "id": "card-020",
+        "kind": 2,
+        "color": 0,
+        "number": null
+      },
+      {
+        "id": "card-069",
+        "kind": 1,
+        "color": 2,
+        "number": null
+      },
+      {
+        "id": "card-099",
+        "kind": 3,
+        "color": 3,
+        "number": null
+      },
+      {
+        "id": "card-002",
+        "kind": 0,
+        "color": 0,
+        "number": 1
+      },
+      {
+        "id": "card-096",
+        "kind": 3,
+        "color": 3,
+        "number": null
+      },
+      {
+        "id": "card-001",
+        "kind": 0,
+        "color": 0,
+        "number": 1
+      },
+      {
+        "id": "card-062",
+        "kind": 0,
+        "color": 2,
+        "number": 6
+      },
+      {
+        "id": "card-076",
+        "kind": 0,
+        "color": 3,
+        "number": 1
+      },
+      {
+        "id": "card-075",
+        "kind": 0,
+        "color": 3,
+        "number": 0
+      },
+      {
+        "id": "card-104",
+        "kind": 4,
+        "color": null,
+        "number": null
+      },
+      {
+        "id": "card-086",
+        "kind": 0,
+        "color": 3,
+        "number": 6
+      },
+      {
+        "id": "card-092",
+        "kind": 0,
+        "color": 3,
+        "number": 9
+      },
+      {
+        "id": "card-033",
+        "kind": 0,
+        "color": 1,
+        "number": 4
+      },
+      {
+        "id": "card-009",
+        "kind": 0,
+        "color": 0,
+        "number": 5
+      },
+      {
+        "id": "card-093",
+        "kind": 0,
+        "color": 3,
+        "number": 9
+      },
+      {
+        "id": "card-105",
+        "kind": 5,
+        "color": null,
+        "number": null
+      },
+      {
+        "id": "card-014",
+        "kind": 0,
+        "color": 0,
+        "number": 7
+      },
+      {
+        "id": "card-067",
+        "kind": 0,
+        "color": 2,
+        "number": 9
+      },
+      {
+        "id": "card-089",
+        "kind": 0,
+        "color": 3,
+        "number": 7
+      },
+      {
+        "id": "card-029",
+        "kind": 0,
+        "color": 1,
+        "number": 2
+      },
+      {
+        "id": "card-034",
+        "kind": 0,
+        "color": 1,
+        "number": 5
+      },
+      {
+        "id": "card-026",
+        "kind": 0,
+        "color": 1,
+        "number": 1
+      },
+      {
+        "id": "card-007",
+        "kind": 0,
+        "color": 0,
+        "number": 4
+      },
+      {
+        "id": "card-016",
+        "kind": 0,
+        "color": 0,
+        "number": 8
+      },
+      {
+        "id": "card-023",
+        "kind": 2,
+        "color": 0,
+        "number": null
+      },
+      {
+        "id": "card-011",
+        "kind": 0,
+        "color": 0,
+        "number": 6
+      },
+      {
+        "id": "card-045",
+        "kind": 2,
+        "color": 1,
+        "number": null
+      },
+      {
+        "id": "card-012",
+        "kind": 0,
+        "color": 0,
+        "number": 6
+      },
+      {
+        "id": "card-049",
+        "kind": 3,
+        "color": 1,
+        "number": null
+      },
+      {
+        "id": "card-019",
+        "kind": 1,
+        "color": 0,
+        "number": null
+      },
+      {
+        "id": "card-003",
+        "kind": 0,
+        "color": 0,
+        "number": 2
+      },
+      {
+        "id": "card-098",
+        "kind": 2,
+        "color": 3,
+        "number": null
+      },
+      {
+        "id": "card-037",
+        "kind": 0,
+        "color": 1,
+        "number": 6
+      }
+    ],
+    "discardPile": [
+      {
+        "id": "card-053",
+        "kind": 0,
+        "color": 2,
+        "number": 2
+      }
+    ],
+    "currentPlayerIndex": 1,
+    "direction": 1,
+    "activeColor": 2,
+    "version": 5,
+    "turnSequence": 2,
+    "shuffleCount": 0,
+    "lastPlayedByPlayerId": null,
+    "status": 1,
+    "winnerId": null,
+    "endReason": "vote",
+    "turnDeadlineUtc": "2026-08-08T03:35:42.9493178+00:00",
+    "turnSeconds": 45,
+    "pendingDrawCount": 0,
+    "mustPlayAfterPenalty": false,
+    "hasDrawnThisTurn": false,
+    "unoChallengeTargetPlayerIds": [],
+    "endVote": null,
+    "endRequestCooldownUntilUtc": {
+      "player-a881b064c96645e9bd03c84b0df54d3d": "2026-08-08T03:35:27.9536212+00:00"
+    },
+    "topCard": {
+      "id": "card-053",
+      "kind": 0,
+      "color": 2,
+      "number": 2
+    },
+    "currentPlayerId": "player-04df1a368a8142d3939bb4538abf60df"
+  },
+  "createdUtc": "2026-08-08T03:34:57.9065093+00:00",
+  "updatedUtc": "2026-08-08T03:34:57.9664825+00:00",
+  "lastPlayerActivityUtc": "2026-08-08T03:34:57.9664825+00:00"
+}

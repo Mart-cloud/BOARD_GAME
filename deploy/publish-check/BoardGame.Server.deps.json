@@ -1,0 +1,61 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v8.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v8.0": {
+      "BoardGame.Server/1.0.0": {
+        "dependencies": {
+          "BoardGame.Common": "1.0.0",
+          "BoardGame.Games.Uno": "1.0.0",
+          "BoardGame.Games.WhoIsBullKing": "1.0.0"
+        },
+        "runtime": {
+          "BoardGame.Server.dll": {}
+        }
+      },
+      "BoardGame.Common/1.0.0": {
+        "runtime": {
+          "BoardGame.Common.dll": {}
+        }
+      },
+      "BoardGame.Games.Uno/1.0.0": {
+        "dependencies": {
+          "BoardGame.Common": "1.0.0"
+        },
+        "runtime": {
+          "BoardGame.Games.Uno.dll": {}
+        }
+      },
+      "BoardGame.Games.WhoIsBullKing/1.0.0": {
+        "runtime": {
+          "BoardGame.Games.WhoIsBullKing.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "BoardGame.Server/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "BoardGame.Common/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "BoardGame.Games.Uno/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "BoardGame.Games.WhoIsBullKing/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

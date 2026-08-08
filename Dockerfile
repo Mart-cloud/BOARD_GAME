@@ -2,11 +2,13 @@ FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 
 COPY Directory.Build.props ./
+COPY src/BoardGame.Common/BoardGame.Common.csproj src/BoardGame.Common/
 COPY src/BoardGame.Games.Uno/BoardGame.Games.Uno.csproj src/BoardGame.Games.Uno/
 COPY src/BoardGame.Games.WhoIsBullKing/BoardGame.Games.WhoIsBullKing.csproj src/BoardGame.Games.WhoIsBullKing/
 COPY src/BoardGame.Server/BoardGame.Server.csproj src/BoardGame.Server/
 RUN dotnet restore src/BoardGame.Server/BoardGame.Server.csproj
 
+COPY src/BoardGame.Common/ src/BoardGame.Common/
 COPY src/BoardGame.Games.Uno/ src/BoardGame.Games.Uno/
 COPY src/BoardGame.Games.WhoIsBullKing/ src/BoardGame.Games.WhoIsBullKing/
 COPY src/BoardGame.Server/ src/BoardGame.Server/

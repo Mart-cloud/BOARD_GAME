@@ -30,7 +30,11 @@ async function playRound(hostPage, guestPage, round) {
 
     for (const currentPage of [hostPage, guestPage]) {
       const selectableRow = currentPage.locator('.card-row.selectable').first();
-      if (await selectableRow.isVisible()) await selectableRow.click();
+      if (await selectableRow.isVisible()) {
+        await currentPage.locator('#interactionLock').waitFor({ state: 'hidden', timeout: 15000 });
+        const readyRow = currentPage.locator('.card-row.selectable').first();
+        if (await readyRow.isVisible()) await readyRow.click();
+      }
     }
     await hostPage.waitForTimeout(100);
   }

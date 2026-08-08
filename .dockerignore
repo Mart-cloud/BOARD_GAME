@@ -12,6 +12,7 @@ deploy/
 docs/
 scripts/
 tests/
+temp_game/
 src/BoardGame.Server/data/
 src/BoardGame.Server/logs/
 *.user
