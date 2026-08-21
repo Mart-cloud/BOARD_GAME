@@ -399,6 +399,18 @@ function promptBody(room, game, prompt) {
     if (prompt.kind === 'duelAttendance' && prompt.candidatePlayerIds?.length) {
       actions += '<button data-prompt-redirect class="secondary-button">发动玩粥转移</button>';
     }
+  } else if (prompt.kind === 'rollCallAfterAttendance') {
+    title = required === 2 ? '折叠椅强制命中' : '长杆晾衣架追刀';
+    actions = `<button data-prompt-pass class="ghost-button">不发动</button><button data-prompt-submit class="primary-button">${required === 2 ? '弃 2 张强制命中' : '再次点名'}</button>`;
+  } else if (prompt.kind === 'cheatSheetChoice') {
+    title = '小抄';
+    actions = '<button data-prompt-option="draw" class="ghost-button">令来源摸 1 张</button><button data-prompt-submit class="primary-button">弃 1 张手牌</button>';
+  } else if (prompt.kind === 'confiscateChoice') {
+    title = '学生会工作证';
+    actions = '<button data-prompt-pass class="ghost-button">不发动</button><button data-prompt-submit class="primary-button">没收所选装备</button>';
+  } else if (prompt.kind === 'comboChoice') {
+    title = '阿强 · 连招';
+    actions = '<button data-prompt-pass class="ghost-button">不发动</button><button data-prompt-submit class="primary-button">弃 1 张发动连招</button>';
   } else if (prompt.kind === 'dyingRescue') {
     title = '挂科边缘救援';
     actions = '<button data-prompt-pass class="ghost-button">放弃救援</button><button data-prompt-submit class="primary-button">使用所选牌救援</button>';
@@ -427,7 +439,9 @@ function promptCandidateCards(game, prompt) {
   const ids = new Set(prompt.candidateCardIds || []);
   const me = game.players.find(player => player.playerId === prompt.playerId);
   const equipment = (me?.equipment || []).map(item => item.card);
-  return [...game.myHand, ...equipment, ...(game.openBookPool || [])].filter(card => ids.has(card.id));
+  const target = game.players.find(player => player.playerId === prompt.targetPlayerId);
+  const targetEquipment = prompt.kind === 'confiscateChoice' ? (target?.equipment || []).map(item => item.card) : [];
+  return [...game.myHand, ...equipment, ...targetEquipment, ...(game.openBookPool || [])].filter(card => ids.has(card.id));
 }
 
 function bindPromptActions(room, game, prompt) {
@@ -462,6 +476,10 @@ function bindPromptActions(room, game, prompt) {
     const selected = promptCandidateCards(game, prompt).filter(card => state.promptSelections.has(card.id));
     const option = prompt.kind === 'homeworkChoice' ? 'complete'
       : prompt.kind === 'dyingRescue' && selected.some(card => card.category === 'equipment') ? 'uniform'
+        : prompt.kind === 'cheatSheetChoice' ? 'discard'
+          : prompt.kind === 'confiscateChoice' ? 'confiscate'
+          : prompt.kind === 'comboChoice' ? 'combo'
+            : prompt.kind === 'rollCallAfterAttendance' ? (required === 2 ? 'force_hit' : 'follow_up')
         : undefined;
     send('respond', { cardIds, option, expectedVersion: game.version });
   });

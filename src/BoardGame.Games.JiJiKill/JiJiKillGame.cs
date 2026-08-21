@@ -342,9 +342,8 @@ public sealed partial class JiJiKillGame
             foreach (var player in Players.Where(player => player.Alive))
             {
                 player.MaxGpa++;
-                player.Gpa++;
             }
-            Log.Add("全员撑过一个学期，绩点上限与当前绩点各增加1点。");
+            Log.Add("全员撑过一个学期，绩点上限增加1点。");
         }
     }
 

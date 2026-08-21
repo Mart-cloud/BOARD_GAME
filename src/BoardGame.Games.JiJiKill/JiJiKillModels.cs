@@ -67,7 +67,8 @@ public enum SchoolCardKind
     CafeteriaBonus,
     PowerOutage,
     ClubRecruitment,
-    PrincipalInspection
+    PrincipalInspection,
+    Combo
 }
 
 public enum SchoolRole
@@ -92,6 +93,10 @@ public enum SchoolPhase
 public enum SchoolPromptKind
 {
     Attendance,
+    RollCallAfterAttendance,
+    CheatSheetChoice,
+    ConfiscateChoice,
+    ComboChoice,
     DuelAttendance,
     DyingRescue,
     Discard,

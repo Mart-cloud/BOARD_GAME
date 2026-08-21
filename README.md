@@ -78,8 +78,11 @@ UNO 使用 108 张经典牌组，规则引擎位于 `src/BoardGame.Games.Uno`。
 - 准备、判定、摸牌、出牌、弃牌六阶段以及服务端操作倒计时。
 - 点名/签到、上课、群体检查、开卷考和挂科边缘救援的多人响应链。
 - 18 名角色、主要主动与锁定技能、刷夜复习、作业本、学期时间轴和觉醒技。
+- 长杆晾衣架、折叠椅、小抄、学生会工作证和阿强连招等可选择的连续响应。
 - 断线重连、超时自动处理、全员结束投票及结束后重新准备开局。
 - 桌面与移动浏览器牌桌、角色选择、目标/弃牌选择、规则速查和牌局记录。
+
+首个 Web 版本以 `rule.md` 的 4–8 人身份局为正式玩法。单挑、合作“打老师”PVE，以及标为可选的室友羁绊和巡视老师没有混入默认状态机，后续可作为独立房间模式扩展。
 
 完整设计文档见 `rule.md`；规则内核说明见 `src/BoardGame.Games.JiJiKill/README.md`，服务器协议说明见 `src/BoardGame.Server/Games/JiJiKill/README.md`。
 
@@ -165,7 +168,7 @@ dotnet run --project src/BoardGame.Server/BoardGame.Server.csproj --urls http://
 .\scripts\test.ps1
 ```
 
-当前规则测试基线为 43 项。
+当前规则测试基线为 48 项。
 
 集成测试需要先启动服务：
 

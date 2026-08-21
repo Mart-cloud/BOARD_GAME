@@ -66,6 +66,10 @@ public sealed partial class JiJiKillGame
         {
             SchoolPromptKind.DrawChoice => RespondDrawChoice(player, option),
             SchoolPromptKind.Attendance => RespondAttendance(player, cardIds, option),
+            SchoolPromptKind.RollCallAfterAttendance => RespondRollCallAfterAttendance(player, cardIds, option),
+            SchoolPromptKind.CheatSheetChoice => RespondCheatSheet(player, cardIds, option),
+            SchoolPromptKind.ConfiscateChoice => RespondConfiscate(player, cardIds, option),
+            SchoolPromptKind.ComboChoice => RespondCombo(player, cardIds, option),
             SchoolPromptKind.DuelAttendance => RespondDuel(player, cardIds, option, targetPlayerId),
             SchoolPromptKind.DyingRescue => RespondDying(player, cardIds, option),
             SchoolPromptKind.OpenBookPick => RespondOpenBook(player, cardIds),
@@ -187,6 +191,27 @@ public sealed partial class JiJiKillGame
             Unavoidable = unavoidable
         };
         Log.Add($"{source.Name}对{string.Join('、', targets.Select(target => target.Name))}使用点名。");
+        if (targets.Count == 1 &&
+            source.Equipment.GetValueOrDefault(EquipmentSlot.Book)?.Kind == SchoolCardKind.CheatSheet)
+        {
+            var target = targets[0];
+            if (target.Hand.Count > 0)
+            {
+                _pending.CurrentTargetPlayerId = target.PlayerId;
+                Prompt = new SchoolPrompt(
+                    SchoolPromptKind.CheatSheetChoice,
+                    target.PlayerId,
+                    $"{source.Name}的小抄生效：弃1张手牌，或令其摸1张牌。",
+                    source.PlayerId,
+                    target.PlayerId,
+                    card.Id,
+                    1,
+                    target.Hand.Select(candidate => candidate.Id).ToArray());
+                return SchoolActionResult.Ok("roll_call_played", "cheat_sheet_choice_started");
+            }
+            DrawCards(source, 1);
+            Log.Add($"{target.Name}没有手牌可弃，{source.Name}因小抄摸1张牌。");
+        }
         ContinueRollCall();
         return SchoolActionResult.Ok("roll_call_played");
     }
@@ -410,12 +435,13 @@ public sealed partial class JiJiKillGame
             if (required <= 0)
             {
                 Log.Add($"{target.Name}抵消了点名。");
+                if (PromptRollCallAfterAttendance(target)) return;
                 continue;
             }
             if (_pending.Unavoidable || AttendanceDisabledThisTurn)
             {
                 ApplyPendingDamage(target, SchoolCardKind.RollCall);
-                if (_dying is not null) return;
+                if (_dying is not null || Prompt is not null) return;
                 continue;
             }
             Prompt = new SchoolPrompt(
@@ -527,12 +553,223 @@ public sealed partial class JiJiKillGame
         if (passed)
         {
             ApplyPendingDamage(player, _pending.SourceCard!.Kind);
-            if (_dying is not null) return SchoolActionResult.Ok("attendance_passed");
+            if (_dying is not null || Prompt is not null)
+            {
+                Version++;
+                return SchoolActionResult.Ok("attendance_passed");
+            }
+        }
+        else if (_pending.Kind == ResolutionKind.RollCall && PromptRollCallAfterAttendance(player))
+        {
+            Version++;
+            return SchoolActionResult.Ok("attendance_played", "roll_call_follow_up_offered");
         }
         Version++;
         if (_pending?.Kind == ResolutionKind.RollCall) ContinueRollCall();
         else ContinueMassAttendance();
         return SchoolActionResult.Ok(passed ? "attendance_passed" : "attendance_played");
+    }
+
+    private SchoolActionResult RespondCheatSheet(
+        SchoolPlayer player,
+        IReadOnlyList<string> cardIds,
+        string? option)
+    {
+        if (_pending?.Kind != ResolutionKind.RollCall || _pending.CurrentTargetPlayerId != player.PlayerId)
+            return SchoolActionResult.Fail("cheat_sheet_context_missing", "小抄响应已经失效。");
+        var source = FindPlayer(_pending.SourcePlayerId ?? string.Empty);
+        if (source is null)
+            return SchoolActionResult.Fail("cheat_sheet_context_missing", "点名来源已经失效。");
+
+        if (option == "discard")
+        {
+            if (cardIds.Count != 1)
+                return SchoolActionResult.Fail("cheat_sheet_card_required", "请选择1张手牌弃置。");
+            var payment = player.Hand.FirstOrDefault(card => card.Id == cardIds[0]);
+            if (payment is null)
+                return SchoolActionResult.Fail("card_not_in_hand", "选择的牌不在手牌中。");
+            ConsumeToDiscard(player, payment);
+            Log.Add($"{player.Name}因小抄弃置1张手牌。");
+        }
+        else if (option == "draw")
+        {
+            DrawCards(source, 1);
+            Log.Add($"{player.Name}选择令{source.Name}因小抄摸1张牌。");
+        }
+        else
+        {
+            return SchoolActionResult.Fail("cheat_sheet_option_invalid", "请选择弃牌或令来源摸牌。");
+        }
+
+        Prompt = null;
+        Version++;
+        ContinueRollCall();
+        return SchoolActionResult.Ok("cheat_sheet_resolved");
+    }
+
+    private bool PromptRollCallAfterAttendance(SchoolPlayer target)
+    {
+        if (_pending?.Kind != ResolutionKind.RollCall) return false;
+        var source = FindPlayer(_pending.SourcePlayerId ?? string.Empty);
+        if (source is null || !source.Alive) return false;
+        var dormitory = source.Equipment.GetValueOrDefault(EquipmentSlot.Dormitory)?.Kind;
+        IReadOnlyList<string> candidates;
+        string message;
+        int required;
+        if (dormitory == SchoolCardKind.ClothesPole)
+        {
+            candidates = source.Hand
+                .Where(card => card.Kind == SchoolCardKind.RollCall)
+                .Select(card => card.Id)
+                .ToArray();
+            required = 1;
+            message = $"{target.Name}抵消了点名：可发动长杆晾衣架，再对其使用1张点名。";
+        }
+        else if (dormitory == SchoolCardKind.FoldingChair)
+        {
+            candidates = source.Hand.Select(card => card.Id).ToArray();
+            required = 2;
+            message = $"{target.Name}抵消了点名：可发动折叠椅，弃2张手牌令本次点名强制命中。";
+        }
+        else
+        {
+            return false;
+        }
+        if (candidates.Count < required) return false;
+
+        _pending.CurrentTargetPlayerId = target.PlayerId;
+        Prompt = new SchoolPrompt(
+            SchoolPromptKind.RollCallAfterAttendance,
+            source.PlayerId,
+            message,
+            source.PlayerId,
+            target.PlayerId,
+            _pending.SourceCard?.Id,
+            required,
+            candidates);
+        return true;
+    }
+
+    private SchoolActionResult RespondRollCallAfterAttendance(
+        SchoolPlayer source,
+        IReadOnlyList<string> cardIds,
+        string? option)
+    {
+        if (_pending?.Kind != ResolutionKind.RollCall || _pending.SourcePlayerId != source.PlayerId)
+            return SchoolActionResult.Fail("roll_call_follow_up_missing", "点名追加响应已经失效。");
+        var target = FindPlayer(_pending.CurrentTargetPlayerId ?? string.Empty);
+        if (target is null || !target.Alive)
+            return SchoolActionResult.Fail("target_invalid", "追加点名的目标已经失效。");
+
+        if (option == "pass")
+        {
+            Prompt = null;
+            Version++;
+            ContinueRollCall();
+            return SchoolActionResult.Ok("roll_call_follow_up_passed");
+        }
+
+        var dormitory = source.Equipment.GetValueOrDefault(EquipmentSlot.Dormitory)?.Kind;
+        if (dormitory == SchoolCardKind.ClothesPole && option == "follow_up")
+        {
+            if (cardIds.Count != 1)
+                return SchoolActionResult.Fail("follow_up_card_required", "长杆晾衣架需要选择1张点名。");
+            var followUp = source.Hand.FirstOrDefault(card => card.Id == cardIds[0] && card.Kind == SchoolCardKind.RollCall);
+            if (followUp is null)
+                return SchoolActionResult.Fail("follow_up_card_invalid", "选择的牌不是可用点名。");
+            ConsumeToDiscard(source, followUp);
+            source.RollCallsUsedThisTurn++;
+            _pending.SourceCard = followUp;
+            _pending.TargetPlayerIds.Insert(0, target.PlayerId);
+            Prompt = null;
+            Log.Add($"{source.Name}发动长杆晾衣架，再次对{target.Name}使用点名。");
+            Version++;
+            ContinueRollCall();
+            return SchoolActionResult.Ok("clothes_pole_follow_up_played");
+        }
+
+        if (dormitory == SchoolCardKind.FoldingChair && option == "force_hit")
+        {
+            if (cardIds.Count != 2 || cardIds.Distinct(StringComparer.Ordinal).Count() != 2)
+                return SchoolActionResult.Fail("folding_chair_cost_invalid", "折叠椅需要弃置2张不同的手牌。");
+            var payments = cardIds.Select(id => source.Hand.FirstOrDefault(card => card.Id == id)).ToList();
+            if (payments.Any(card => card is null))
+                return SchoolActionResult.Fail("card_not_in_hand", "选择的牌不在手牌中。");
+            foreach (var payment in payments.OfType<SchoolCard>()) ConsumeToDiscard(source, payment);
+            Prompt = null;
+            Log.Add($"{source.Name}发动折叠椅，令对{target.Name}的点名强制命中。");
+            ApplyPendingDamage(target, SchoolCardKind.RollCall);
+            Version++;
+            if (_dying is null && Prompt is null) ContinueRollCall();
+            return SchoolActionResult.Ok("folding_chair_force_hit");
+        }
+
+        return SchoolActionResult.Fail("roll_call_follow_up_invalid", "追加点名的选择无效。");
+    }
+
+    private SchoolActionResult RespondCombo(
+        SchoolPlayer source,
+        IReadOnlyList<string> cardIds,
+        string? option)
+    {
+        if (_pending?.Kind != ResolutionKind.RollCall || _pending.SourcePlayerId != source.PlayerId)
+            return SchoolActionResult.Fail("combo_context_missing", "连招响应已经失效。");
+        var target = FindPlayer(_pending.CurrentTargetPlayerId ?? string.Empty);
+        if (target is null || !target.Alive)
+            return SchoolActionResult.Fail("target_invalid", "连招目标已经失效。");
+
+        if (option == "pass")
+        {
+            Prompt = null;
+            Version++;
+            ContinueRollCall();
+            return SchoolActionResult.Ok("combo_passed");
+        }
+        if (option != "combo" || cardIds.Count != 1 || source.SkillsUsedThisTurn.Contains("combo"))
+            return SchoolActionResult.Fail("combo_cost_invalid", "连招需要选择1张手牌，且每回合限一次。");
+        var payment = source.Hand.FirstOrDefault(card => card.Id == cardIds[0]);
+        if (payment is null)
+            return SchoolActionResult.Fail("card_not_in_hand", "选择的牌不在手牌中。");
+
+        ConsumeToDiscard(source, payment);
+        source.SkillsUsedThisTurn.Add("combo");
+        Prompt = null;
+        Log.Add($"{source.Name}发动连招，令{target.Name}再损失1点绩点。");
+        DamagePlayer(source, target, 1, SchoolCardKind.Combo);
+        Version++;
+        if (_dying is null) ContinueRollCall();
+        return SchoolActionResult.Ok("combo_used");
+    }
+
+    private SchoolActionResult RespondConfiscate(
+        SchoolPlayer source,
+        IReadOnlyList<string> cardIds,
+        string? option)
+    {
+        if (_pending?.Kind != ResolutionKind.RollCall || _pending.SourcePlayerId != source.PlayerId)
+            return SchoolActionResult.Fail("confiscate_context_missing", "查寝没收响应已经失效。");
+        var target = FindPlayer(_pending.CurrentTargetPlayerId ?? string.Empty);
+        if (target is null || !target.Alive)
+            return SchoolActionResult.Fail("target_invalid", "查寝没收的目标已经失效。");
+
+        if (option == "confiscate")
+        {
+            if (cardIds.Count != 1 || !target.Equipment.Values.Any(card => card.Id == cardIds[0]))
+                return SchoolActionResult.Fail("confiscate_card_invalid", "请选择目标装备区中的1张牌。");
+            var equipment = target.Equipment.Values.Single(card => card.Id == cardIds[0]);
+            if (!TryDiscardOwnedCard(target, equipment.Id))
+                return SchoolActionResult.Fail("confiscate_card_invalid", "选择的装备已经失效。");
+            Log.Add($"{source.Name}用学生会工作证没收了{target.Name}的{equipment.Name}。");
+        }
+        else if (option != "pass")
+        {
+            return SchoolActionResult.Fail("confiscate_option_invalid", "请选择没收装备或不发动。");
+        }
+
+        Prompt = null;
+        Version++;
+        if (!PromptComboChoice(source, target)) ContinueRollCall();
+        return SchoolActionResult.Ok(option == "confiscate" ? "equipment_confiscated" : "confiscate_passed");
     }
 
     private SchoolActionResult RespondDuel(
@@ -595,9 +832,9 @@ public sealed partial class JiJiKillGame
                 responder.Equipment.GetValueOrDefault(EquipmentSlot.Clothing)?.Kind != SchoolCardKind.SchoolUniform ||
                 cardIds.Count != 1)
                 return SchoolActionResult.Fail("uniform_rescue_invalid", "当前不能用校服自救。");
-            var equipment = responder.Equipment.Values.FirstOrDefault(card => card.Id == cardIds[0] && card.Kind != SchoolCardKind.SchoolUniform);
+            var equipment = responder.Equipment.Values.FirstOrDefault(card => card.Id == cardIds[0]);
             if (equipment is null)
-                return SchoolActionResult.Fail("uniform_rescue_invalid", "请选择校服以外的一件装备弃置。");
+                return SchoolActionResult.Fail("uniform_rescue_invalid", "请选择一件装备弃置。");
             responder.Equipment.Remove(equipment.EquipmentSlot!.Value);
             DiscardPile.Add(equipment);
             HealDyingPlayer(dyingPlayer, 1, "校服");
@@ -845,7 +1082,48 @@ public sealed partial class JiJiKillGame
             if (target.Equipment.GetValueOrDefault(EquipmentSlot.TeachingBuilding)?.Kind == SchoolCardKind.MosquitoNet)
                 amount++;
         }
+        var before = target.Gpa;
         DamagePlayer(source, target, amount, kind);
+        if (kind == SchoolCardKind.RollCall &&
+            target.Alive && target.Gpa < before && _dying is null && source is not null)
+        {
+            _pending.CurrentTargetPlayerId = target.PlayerId;
+            if (source.Equipment.GetValueOrDefault(EquipmentSlot.Book)?.Kind == SchoolCardKind.StudentUnionCard &&
+                target.Equipment.Count > 0)
+            {
+                Prompt = new SchoolPrompt(
+                    SchoolPromptKind.ConfiscateChoice,
+                    source.PlayerId,
+                    $"点名已命中{target.Name}：可用学生会工作证没收其1件装备。",
+                    source.PlayerId,
+                    target.PlayerId,
+                    _pending.SourceCard?.Id,
+                    1,
+                    target.Equipment.Values.Select(card => card.Id).ToArray());
+            }
+            else
+            {
+                PromptComboChoice(source, target);
+            }
+        }
+    }
+
+    private bool PromptComboChoice(SchoolPlayer source, SchoolPlayer target)
+    {
+        if (source.CharacterId != "aqiang" ||
+            source.SkillsUsedThisTurn.Contains("combo") || source.Hand.Count == 0 || !target.Alive)
+            return false;
+        _pending!.CurrentTargetPlayerId = target.PlayerId;
+        Prompt = new SchoolPrompt(
+            SchoolPromptKind.ComboChoice,
+            source.PlayerId,
+            $"点名已命中{target.Name}：可发动连招，弃1张手牌令其再损失1点绩点。",
+            source.PlayerId,
+            target.PlayerId,
+            _pending.SourceCard?.Id,
+            1,
+            source.Hand.Select(card => card.Id).ToArray());
+        return true;
     }
 
     private void DamagePlayer(SchoolPlayer? source, SchoolPlayer target, int amount, SchoolCardKind kind)
@@ -880,17 +1158,10 @@ public sealed partial class JiJiKillGame
             if (kind == SchoolCardKind.RollCall && source.CharacterId == "laoma") DrawCards(source, 2);
             if (kind == SchoolCardKind.RollCall && source.Equipment.GetValueOrDefault(EquipmentSlot.Book)?.Kind == SchoolCardKind.MistakeNotebook)
                 DrawCards(source, 1);
-            if (kind == SchoolCardKind.RollCall && target.Equipment.GetValueOrDefault(EquipmentSlot.Clothing)?.Kind == SchoolCardKind.BlackStockings)
+            if (kind == SchoolCardKind.RollCall && !ignoresClothing && target.Equipment.GetValueOrDefault(EquipmentSlot.Clothing)?.Kind == SchoolCardKind.BlackStockings)
                 DiscardRandomHandCard(source, "黑丝反制");
-            if (kind == SchoolCardKind.RollCall && target.CharacterId == "laohou")
+            if (kind == SchoolCardKind.RollCall && !ignoresClothing && target.CharacterId == "laohou")
                 DiscardRandomHandCard(source, "喜美反制");
-            if (kind == SchoolCardKind.RollCall && source.Equipment.GetValueOrDefault(EquipmentSlot.Book)?.Kind == SchoolCardKind.StudentUnionCard && target.Equipment.Count > 0)
-            {
-                var equipment = target.Equipment.Values.ElementAt(_random.Next(target.Equipment.Count));
-                target.Equipment.Remove(equipment.EquipmentSlot!.Value);
-                DiscardPile.Add(equipment);
-                Log.Add($"{source.Name}用学生会工作证没收了{target.Name}的{equipment.Name}。");
-            }
         }
         if (target.CharacterId == "citou") DrawCards(target, 1);
         Log.Add($"{target.Name}因{CardKindName(kind)}损失{amount}点绩点，剩余{target.Gpa}点。");
@@ -916,7 +1187,7 @@ public sealed partial class JiJiKillGame
         var dying = FindPlayer(_dying.DyingPlayerId)!;
         var candidates = responder.Hand.Where(card => card.Kind == SchoolCardKind.Capsule).Select(card => card.Id).ToList();
         if (responder == dying && responder.Equipment.GetValueOrDefault(EquipmentSlot.Clothing)?.Kind == SchoolCardKind.SchoolUniform)
-            candidates.AddRange(responder.Equipment.Values.Where(card => card.Kind != SchoolCardKind.SchoolUniform).Select(card => card.Id));
+            candidates.AddRange(responder.Equipment.Values.Select(card => card.Id));
         Prompt = new SchoolPrompt(
             SchoolPromptKind.DyingRescue,
             responder.PlayerId,
@@ -1253,6 +1524,7 @@ public sealed partial class JiJiKillGame
         SchoolCardKind.BroadcastExercise => "广播操检查",
         SchoolCardKind.FinalExam => "期末考试",
         SchoolCardKind.Homework => "布置作业",
+        SchoolCardKind.Combo => "连招",
         _ => kind.ToString()
     };
 
@@ -1283,7 +1555,7 @@ public sealed partial class JiJiKillGame
     {
         public ResolutionKind Kind { get; init; }
         public string? SourcePlayerId { get; init; }
-        public SchoolCard? SourceCard { get; init; }
+        public SchoolCard? SourceCard { get; set; }
         public List<string> TargetPlayerIds { get; init; } = [];
         public string? CurrentTargetPlayerId { get; set; }
         public string? DuelOtherPlayerId { get; set; }

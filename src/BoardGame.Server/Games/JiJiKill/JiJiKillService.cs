@@ -574,7 +574,13 @@ public sealed class JiJiKillService
                 case SchoolPromptKind.DuelAttendance:
                 case SchoolPromptKind.DyingRescue:
                 case SchoolPromptKind.HomeworkChoice:
+                case SchoolPromptKind.RollCallAfterAttendance:
+                case SchoolPromptKind.ConfiscateChoice:
+                case SchoolPromptKind.ComboChoice:
                     game.Respond(prompt.PlayerId, option: "pass");
+                    break;
+                case SchoolPromptKind.CheatSheetChoice:
+                    game.Respond(prompt.PlayerId, option: "draw");
                     break;
                 case SchoolPromptKind.OpenBookPick:
                 case SchoolPromptKind.PaperExchange:

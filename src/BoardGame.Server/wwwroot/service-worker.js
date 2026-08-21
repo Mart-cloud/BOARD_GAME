@@ -1,5 +1,5 @@
-const CACHE = 'board-game-shell-v41';
-const SHELL = ['/', '/uno', '/who-is-bull-king', '/jiji-kill', '/platform/lobby.css?v=20260808.1', '/platform/lobby.js?v=20260808.1', '/platform/realtime.js?v=20260808.1', '/games/uno/styles.css?v=20260808.1', '/games/uno/app.js?v=20260808.1', '/games/who-is-bull-king/index.html', '/games/jiji-kill/styles.css?v=20260822.1', '/games/jiji-kill/app.js?v=20260822.1', '/manifest.webmanifest', '/assets/app-icon.svg', '/games/uno/assets/audio/uno.wav'];
+const CACHE = 'board-game-shell-v42';
+const SHELL = ['/', '/uno', '/who-is-bull-king', '/jiji-kill', '/platform/lobby.css?v=20260808.1', '/platform/lobby.js?v=20260808.1', '/platform/realtime.js?v=20260808.1', '/games/uno/styles.css?v=20260808.1', '/games/uno/app.js?v=20260808.1', '/games/who-is-bull-king/index.html', '/games/jiji-kill/styles.css?v=20260822.1', '/games/jiji-kill/app.js?v=20260822.2', '/manifest.webmanifest', '/assets/app-icon.svg', '/games/uno/assets/audio/uno.wav'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));

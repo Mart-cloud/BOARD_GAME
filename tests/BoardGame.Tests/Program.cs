@@ -9,6 +9,11 @@ var tests = new (string Name, Action Run)[]
     ("JiJi Kill starts after every player selects a character", JiJiKillStartsAfterCharacterSelection),
     ("JiJi Kill roll call waits for attendance and deals GPA loss on pass", JiJiKillRollCallResponseWorks),
     ("JiJi Kill distance applies transport equipment", JiJiKillDistanceAppliesTransport),
+    ("JiJi Kill clothes pole follows an answered roll call", JiJiKillClothesPoleFollowsRollCall),
+    ("JiJi Kill folding chair converts attendance into a forced hit", JiJiKillFoldingChairForcesHit),
+    ("JiJi Kill cheat sheet lets the target discard a hand card", JiJiKillCheatSheetChoiceWorks),
+    ("JiJi Kill student union card lets the source choose equipment", JiJiKillStudentUnionCardChoosesEquipment),
+    ("JiJi Kill Aqiang combo deals one additional GPA loss", JiJiKillAqiangComboWorks),
     ("deck contains 108 unique cards", DeckContains108UniqueCards),
     ("game deals seven cards and opens with a number", GameDealsCorrectly),
     ("ten-player game deals safely", TenPlayerGameDealsSafely),
@@ -146,6 +151,121 @@ static void JiJiKillDistanceAppliesTransport()
     Equal(3, game.DistanceBetween(source.PlayerId, target.PlayerId));
 }
 
+static void JiJiKillClothesPoleFollowsRollCall()
+{
+    var game = NewJiJiKillGame(71);
+    var (source, target) = NearestJiJiKillPlayers(game);
+    source.CharacterId = "binbin";
+    target.CharacterId = "binbin";
+    source.Equipment[EquipmentSlot.Dormitory] = TakeSchoolCard(game, SchoolCardKind.ClothesPole);
+    var first = TakeSchoolCard(game, SchoolCardKind.RollCall);
+    var followUp = TakeSchoolCard(game, SchoolCardKind.RollCall);
+    var attendance = TakeSchoolCard(game, SchoolCardKind.Attendance);
+    source.Hand.AddRange([first, followUp]);
+    target.Hand.Add(attendance);
+    var before = target.Gpa;
+
+    True(game.PlayCard(source.PlayerId, first.Id, [target.PlayerId]).Success);
+    True(game.Respond(target.PlayerId, [attendance.Id]).Success);
+    Equal(SchoolPromptKind.RollCallAfterAttendance, game.Prompt!.Kind);
+    True(game.Respond(source.PlayerId, [followUp.Id], "follow_up").Success);
+    Equal(SchoolPromptKind.Attendance, game.Prompt!.Kind);
+    True(game.Respond(target.PlayerId, option: "pass").Success);
+    Equal(before - 1, target.Gpa);
+}
+
+static void JiJiKillFoldingChairForcesHit()
+{
+    var game = NewJiJiKillGame(73);
+    var (source, target) = NearestJiJiKillPlayers(game);
+    source.CharacterId = "binbin";
+    target.CharacterId = "binbin";
+    source.Equipment[EquipmentSlot.Dormitory] = TakeSchoolCard(game, SchoolCardKind.FoldingChair);
+    var rollCall = TakeSchoolCard(game, SchoolCardKind.RollCall);
+    var attendance = TakeSchoolCard(game, SchoolCardKind.Attendance);
+    var paymentOne = TakeSchoolCard(game, SchoolCardKind.Scholarship);
+    var paymentTwo = TakeSchoolCard(game, SchoolCardKind.SurpriseInspection);
+    source.Hand.AddRange([rollCall, paymentOne, paymentTwo]);
+    target.Hand.Add(attendance);
+    var before = target.Gpa;
+
+    var played = game.PlayCard(source.PlayerId, rollCall.Id, [target.PlayerId]);
+    if (!played.Success) throw new InvalidOperationException(played.Message);
+    var answered = game.Respond(target.PlayerId, [attendance.Id]);
+    if (!answered.Success) throw new InvalidOperationException(answered.Message);
+    Equal(SchoolPromptKind.RollCallAfterAttendance, game.Prompt!.Kind);
+    var forced = game.Respond(source.PlayerId, [paymentOne.Id, paymentTwo.Id], "force_hit");
+    if (!forced.Success) throw new InvalidOperationException(forced.Message);
+    Equal(before - 1, target.Gpa);
+}
+
+static void JiJiKillCheatSheetChoiceWorks()
+{
+    var game = NewJiJiKillGame(79);
+    var (source, target) = NearestJiJiKillPlayers(game);
+    source.CharacterId = "binbin";
+    target.CharacterId = "binbin";
+    source.Equipment[EquipmentSlot.Book] = TakeSchoolCard(game, SchoolCardKind.CheatSheet);
+    var rollCall = TakeSchoolCard(game, SchoolCardKind.RollCall);
+    source.Hand.Add(rollCall);
+    var discarded = target.Hand[0];
+
+    True(game.PlayCard(source.PlayerId, rollCall.Id, [target.PlayerId]).Success);
+    Equal(SchoolPromptKind.CheatSheetChoice, game.Prompt!.Kind);
+    True(game.Respond(target.PlayerId, [discarded.Id], "discard").Success);
+    True(target.Hand.All(card => card.Id != discarded.Id));
+    Equal(SchoolPromptKind.Attendance, game.Prompt!.Kind);
+}
+
+static void JiJiKillAqiangComboWorks()
+{
+    var game = NewJiJiKillGame(83);
+    var (source, target) = NearestJiJiKillPlayers(game);
+    source.CharacterId = "aqiang";
+    target.CharacterId = "binbin";
+    var rollCall = TakeSchoolCard(game, SchoolCardKind.RollCall);
+    var payment = TakeSchoolCard(game, SchoolCardKind.Scholarship);
+    source.Hand.AddRange([rollCall, payment]);
+    var before = target.Gpa;
+
+    True(game.PlayCard(source.PlayerId, rollCall.Id, [target.PlayerId]).Success);
+    True(game.Respond(target.PlayerId, option: "pass").Success);
+    Equal(SchoolPromptKind.ComboChoice, game.Prompt!.Kind);
+    True(game.Respond(source.PlayerId, [payment.Id], "combo").Success);
+    Equal(before - 2, target.Gpa);
+    True(source.SkillsUsedThisTurn.Contains("combo"));
+}
+
+static void JiJiKillStudentUnionCardChoosesEquipment()
+{
+    var game = NewJiJiKillGame(89);
+    var (source, target) = NearestJiJiKillPlayers(game);
+    source.CharacterId = "binbin";
+    target.CharacterId = "binbin";
+    source.Equipment[EquipmentSlot.Book] = TakeSchoolCard(game, SchoolCardKind.StudentUnionCard);
+    var targetEquipment = TakeSchoolCard(game, SchoolCardKind.OrdinaryDormitory);
+    target.Equipment[EquipmentSlot.Dormitory] = targetEquipment;
+    var rollCall = TakeSchoolCard(game, SchoolCardKind.RollCall);
+    source.Hand.Add(rollCall);
+
+    True(game.PlayCard(source.PlayerId, rollCall.Id, [target.PlayerId]).Success);
+    True(game.Respond(target.PlayerId, option: "pass").Success);
+    Equal(SchoolPromptKind.ConfiscateChoice, game.Prompt!.Kind);
+    True(game.Respond(source.PlayerId, [targetEquipment.Id], "confiscate").Success);
+    True(!target.Equipment.ContainsKey(EquipmentSlot.Dormitory));
+    True(game.DiscardPile.Any(card => card.Id == targetEquipment.Id));
+}
+
+static (SchoolPlayer Source, SchoolPlayer Target) NearestJiJiKillPlayers(JiJiKillGame game)
+{
+    var source = game.FindPlayer(game.CurrentPlayerId)!;
+    var target = game.Players
+        .Where(player => player.Alive && player != source)
+        .OrderBy(player => game.DistanceBetween(source.PlayerId, player.PlayerId))
+        .First();
+    return (source, target);
+}
+
 static JiJiKillGame NewJiJiKillGame(int seed = 23)
 {
     var game = JiJiKillGame.Create(
@@ -155,7 +275,12 @@ static JiJiKillGame NewJiJiKillGame(int seed = 23)
     foreach (var player in game.Players)
     {
         var result = game.SelectCharacter(player.PlayerId, player.CharacterOptions[0]);
-        True(result.Success);
+        if (!result.Success) throw new InvalidOperationException(result.Message);
+    }
+    if (game.Prompt?.Kind == SchoolPromptKind.DrawChoice)
+    {
+        var result = game.Respond(game.CurrentPlayerId, option: "normal");
+        if (!result.Success) throw new InvalidOperationException(result.Message);
     }
     return game;
 }
