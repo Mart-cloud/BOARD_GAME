@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/BoardGame.Common/BoardGame.Common.csproj" />
+    <ProjectReference Include="../../src/BoardGame.Games.JiJiKill/BoardGame.Games.JiJiKill.csproj" />
     <ProjectReference Include="../../src/BoardGame.Games.Uno/BoardGame.Games.Uno.csproj" />
   </ItemGroup>
 </Project>

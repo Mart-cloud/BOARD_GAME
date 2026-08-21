@@ -1,8 +1,14 @@
 using BoardGame.Common;
+using BoardGame.Games.JiJiKill;
 using BoardGame.Games.Uno;
 
 var tests = new (string Name, Action Run)[]
 {
+    ("JiJi Kill standard deck contains the documented 108 cards", JiJiKillDeckMatchesRules),
+    ("JiJi Kill identity roles match four through eight players", JiJiKillRoleDistributionsMatchRules),
+    ("JiJi Kill starts after every player selects a character", JiJiKillStartsAfterCharacterSelection),
+    ("JiJi Kill roll call waits for attendance and deals GPA loss on pass", JiJiKillRollCallResponseWorks),
+    ("JiJi Kill distance applies transport equipment", JiJiKillDistanceAppliesTransport),
     ("deck contains 108 unique cards", DeckContains108UniqueCards),
     ("game deals seven cards and opens with a number", GameDealsCorrectly),
     ("ten-player game deals safely", TenPlayerGameDealsSafely),
@@ -60,6 +66,125 @@ foreach (var test in tests)
 
 Console.WriteLine($"\n{tests.Length - failures.Count}/{tests.Length} tests passed.");
 return failures.Count == 0 ? 0 : 1;
+
+static void JiJiKillDeckMatchesRules()
+{
+    var deck = JiJiKillCatalog.CreateStandardDeck();
+    Equal(108, deck.Count);
+    Equal(108, deck.Select(card => card.Id).Distinct().Count());
+    Equal(30, deck.Count(card => card.Kind == SchoolCardKind.RollCall));
+    Equal(9, deck.Count(card => card.Kind == SchoolCardKind.RollCall && card.IsRed));
+    Equal(15, deck.Count(card => card.Kind == SchoolCardKind.Attendance));
+    True(deck.Where(card => card.Kind == SchoolCardKind.Attendance).All(card => card.IsRed));
+    Equal(8, deck.Count(card => card.Kind == SchoolCardKind.Capsule));
+    Equal(23, deck.Count(card => card.Category == SchoolCardCategory.Equipment));
+    Equal(4, deck.Count(card => card.Category == SchoolCardCategory.Event));
+    Equal(18, JiJiKillCatalog.Characters.Count);
+}
+
+static void JiJiKillRoleDistributionsMatchRules()
+{
+    for (var playerCount = 4; playerCount <= 8; playerCount++)
+    {
+        var roles = JiJiKillCatalog.RolesForPlayerCount(playerCount);
+        Equal(playerCount, roles.Count);
+        Equal(1, roles.Count(role => role == SchoolRole.Principal));
+        Equal(1, roles.Count(role => role == SchoolRole.Grinder));
+        True(roles.Any(role => role == SchoolRole.Monitor));
+        True(roles.Any(role => role == SchoolRole.Truant));
+    }
+}
+
+static void JiJiKillStartsAfterCharacterSelection()
+{
+    var game = NewJiJiKillGame();
+    Equal(SchoolPhase.Action, game.Phase);
+    True(game.Players.All(player => player.CharacterId is not null));
+    True(game.Players.All(player => player.Hand.Count >= 4));
+    Equal(SchoolRole.Principal, game.FindPlayer(game.CurrentPlayerId)!.Role);
+    True(game.FindPlayer(game.CurrentPlayerId)!.RoleRevealed);
+    Equal(1, game.Week);
+}
+
+static void JiJiKillRollCallResponseWorks()
+{
+    var game = NewJiJiKillGame(41);
+    var source = game.FindPlayer(game.CurrentPlayerId)!;
+    var target = game.Players
+        .Where(player => player.Alive && player != source)
+        .OrderBy(player => game.DistanceBetween(source.PlayerId, player.PlayerId))
+        .First();
+    var rollCall = TakeSchoolCard(game, SchoolCardKind.RollCall, card => card.IsBlack);
+    source.Hand.Add(rollCall);
+    var before = target.Gpa;
+
+    var played = game.PlayCard(source.PlayerId, rollCall.Id, [target.PlayerId]);
+    True(played.Success);
+    Equal(SchoolPromptKind.Attendance, game.Prompt!.Kind);
+    Equal(target.PlayerId, game.Prompt.PlayerId);
+
+    var passed = game.Respond(target.PlayerId, option: "pass");
+    True(passed.Success);
+    Equal(before - 1, target.Gpa);
+    True(game.Prompt is null || game.Prompt.Kind == SchoolPromptKind.DyingRescue);
+}
+
+static void JiJiKillDistanceAppliesTransport()
+{
+    var game = NewJiJiKillGame(67);
+    var source = game.Players[0];
+    var target = game.Players[2];
+    Equal(2, game.DistanceBetween(source.PlayerId, target.PlayerId));
+
+    var electricBike = TakeSchoolCard(game, SchoolCardKind.ElectricBike);
+    source.Equipment[EquipmentSlot.Transport] = electricBike;
+    Equal(1, game.DistanceBetween(source.PlayerId, target.PlayerId));
+
+    source.Equipment.Clear();
+    var bicycle = TakeSchoolCard(game, SchoolCardKind.Bicycle);
+    target.Equipment[EquipmentSlot.Transport] = bicycle;
+    Equal(3, game.DistanceBetween(source.PlayerId, target.PlayerId));
+}
+
+static JiJiKillGame NewJiJiKillGame(int seed = 23)
+{
+    var game = JiJiKillGame.Create(
+        "school-match-test",
+        Enumerable.Range(1, 4).Select(index => ($"school-{index}", $"Student {index}")).ToList(),
+        new Random(seed));
+    foreach (var player in game.Players)
+    {
+        var result = game.SelectCharacter(player.PlayerId, player.CharacterOptions[0]);
+        True(result.Success);
+    }
+    return game;
+}
+
+static SchoolCard TakeSchoolCard(
+    JiJiKillGame game,
+    SchoolCardKind kind,
+    Func<SchoolCard, bool>? predicate = null)
+{
+    predicate ??= _ => true;
+    foreach (var player in game.Players)
+    {
+        var handCard = player.Hand.FirstOrDefault(card => card.Kind == kind && predicate(card));
+        if (handCard is not null)
+        {
+            player.Hand.Remove(handCard);
+            return handCard;
+        }
+    }
+    var drawCard = game.DrawPile.FirstOrDefault(card => card.Kind == kind && predicate(card));
+    if (drawCard is not null)
+    {
+        game.DrawPile.Remove(drawCard);
+        return drawCard;
+    }
+    var discardCard = game.DiscardPile.First(card => card.Kind == kind && predicate(card));
+    game.DiscardPile.Remove(discardCard);
+    return discardCard;
+}
 
 static UnoGame NewGame(int players = 2, int seed = 7) => UnoGame.Create(
     "match-test",
