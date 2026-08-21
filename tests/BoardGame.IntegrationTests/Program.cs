@@ -28,6 +28,8 @@ var baseUrl = args.FirstOrDefault() ?? "http://127.0.0.1:5080";
 var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
 var suffix = Guid.NewGuid().ToString("N")[..6];
 
+await JiJiKillIntegration.RunAsync(http, baseUrl, suffix);
+
 using (var shellResponse = await http.GetAsync("/"))
 {
     shellResponse.EnsureSuccessStatusCode();
@@ -303,7 +305,7 @@ await host.ExpectAsync(
     "new match started after every player readied again");
 Console.WriteLine("PASS  host started a new match after every player readied again");
 
-Console.WriteLine("\n20/20 integration checks passed.");
+Console.WriteLine("\n21/21 integration checks passed.");
 return 0;
 
 static async Task<GuestIdentity> CreateGuestAsync(HttpClient http, string name, string avatarId)
@@ -545,8 +547,9 @@ static void GlobalRoomCodesDoNotCollideAcrossGames()
         }
 
         var allocatedCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { existingUnoCode };
+        var gameTypes = new[] { GameTypeIds.Uno, GameTypeIds.Gomoku, GameTypeIds.JiJiKill };
         foreach (var gameTypeId in Enumerable.Range(0, 100)
-                     .Select(index => index % 2 == 0 ? GameTypeIds.Uno : GameTypeIds.Gomoku))
+                     .Select(index => gameTypes[index % gameTypes.Length]))
         {
             if (!allocatedCodes.Add(restartedRegistry.Allocate(gameTypeId)))
             {

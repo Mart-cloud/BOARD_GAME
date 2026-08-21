@@ -1,6 +1,7 @@
 using BoardGame.Server;
 using BoardGame.Server.Games.Uno;
 using BoardGame.Server.Games.WhoIsBullKing;
+using BoardGame.Server.Games.JiJiKill;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -10,6 +11,7 @@ builder.Services.AddSingleton<RoomCodeRegistry>();
 builder.Services.AddSingleton<IdentityService>();
 builder.Services.AddUnoGame();
 builder.Services.AddWhoIsBullKingGame();
+builder.Services.AddJiJiKillGame();
 
 var app = builder.Build();
 app.Use(async (context, next) =>
@@ -225,7 +227,8 @@ app.MapPost("/api/guest", async (
     IdentityService identities,
     RoomService rooms,
     SocketHub hub,
-    WhoIsBullKingService bullKing) =>
+    WhoIsBullKingService bullKing,
+    JiJiKillService jiJiKill) =>
 {
     var guest = identities.GetOrCreate(request.Token, request.Name, request.AvatarId);
     var roomCode = rooms.UpdatePlayerIdentity(guest.PlayerId, guest.Name, guest.AvatarId);
@@ -234,6 +237,7 @@ app.MapPost("/api/guest", async (
         await hub.BroadcastRoomAsync(roomCode);
     }
     await bullKing.UpdateIdentityAsync(guest);
+    await jiJiKill.UpdateIdentityAsync(guest);
     return Results.Ok(new
     {
         guest.PlayerId,
@@ -247,6 +251,7 @@ app.MapPost("/api/guest", async (
 
 app.MapUnoGame();
 app.MapWhoIsBullKingGame();
+app.MapJiJiKillGame();
 
 app.MapFallback(() => Results.Redirect("/"));
 app.Run();
