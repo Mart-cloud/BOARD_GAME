@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17231d">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <title>吉吉杀 · 好友牌局</title>
+  <link rel="icon" href="/assets/app-icon.svg">
+  <link rel="stylesheet" href="/games/jiji-kill/styles.css?v=20260822.1">
+</head>
+<body>
+  <div class="paper-noise" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="返回好友牌局大厅">
+      <span class="brand-mark">吉</span>
+      <span><strong>吉吉杀</strong><small>校园身份卡牌局</small></span>
+    </a>
+    <div class="topbar-actions">
+      <span id="connectionBadge" class="connection-badge is-offline"><i></i><span>连接中</span></span>
+      <button id="rulesButton" class="icon-button" type="button" title="游戏规则">规则</button>
+      <button id="profileButton" class="profile-button" type="button" title="返回大厅修改资料">
+        <img id="profileAvatar" src="/assets/avatars/cat.png" alt="">
+        <span id="profileName">玩家</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="app" class="app-shell" aria-live="polite">
+    <section id="landingScreen" class="landing-screen">
+      <div class="landing-copy">
+        <p class="eyebrow">IDENTITY · CAMPUS · STRATEGY</p>
+        <h1>一场关于绩点、身份<br>与校园生存的牌局</h1>
+        <p>隐藏身份，选择角色，用“点名”和“签到”周旋。守住绩点，也别太早暴露你的毕业计划。</p>
+        <div class="landing-tags"><span>4–8 人</span><span>服务端权威</span><span>约 30–60 分钟</span></div>
+      </div>
+      <div class="create-card">
+        <div class="create-card-heading">
+          <span class="seal">开局</span>
+          <div><p>创建一间教室</p><small>好友通过大厅输入六位房间码加入</small></div>
+        </div>
+        <label for="maxPlayersSelect">房间人数上限</label>
+        <select id="maxPlayersSelect">
+          <option value="4">4 人 · 紧凑身份局</option>
+          <option value="5">5 人</option>
+          <option value="6" selected>6 人 · 推荐</option>
+          <option value="7">7 人</option>
+          <option value="8">8 人 · 完整大局</option>
+        </select>
+        <button id="createRoomButton" class="primary-button" type="button">创建吉吉杀房间</button>
+        <a class="text-link" href="/">已有房间码？返回统一大厅加入</a>
+      </div>
+    </section>
+
+    <section id="roomScreen" class="room-screen" hidden>
+      <div class="room-hero">
+        <div>
+          <p class="eyebrow">WAITING ROOM</p>
+          <h1>教室 <button id="copyRoomCode" class="room-code" type="button" title="复制邀请房间码">------</button></h1>
+          <p id="roomHint">邀请好友进入教室，全员准备后由房主开始。</p>
+        </div>
+        <div class="room-actions">
+          <button id="readyButton" class="secondary-button" type="button">准备</button>
+          <button id="startButton" class="primary-button" type="button" hidden>开始分配身份</button>
+          <button id="exitRoomButton" class="ghost-button" type="button">退出房间</button>
+        </div>
+      </div>
+      <div id="roomPlayerGrid" class="room-player-grid"></div>
+      <div class="room-guide">
+        <article><b>1</b><span><strong>隐藏身份</strong><small>校长公开，其余身份只对本人可见</small></span></article>
+        <article><b>2</b><span><strong>选择角色</strong><small>每位角色拥有不同绩点与校园技能</small></span></article>
+        <article><b>3</b><span><strong>顺利毕业</strong><small>根据身份完成阵营目标</small></span></article>
+      </div>
+    </section>
+
+    <section id="gameScreen" class="game-screen" hidden>
+      <div class="game-statusbar">
+        <div class="game-room-meta">
+          <span>教室 <button id="gameRoomCode" type="button">------</button></span>
+          <span id="semesterLabel">第 1 学期 · 第 1 周</span>
+        </div>
+        <div class="phase-clock">
+          <span id="phaseLabel">准备阶段</span>
+          <strong id="countdownLabel">--</strong>
+        </div>
+        <div class="game-toolbar">
+          <button id="logButton" class="small-button" type="button">记录</button>
+          <button id="endGameButton" class="small-button danger" type="button">结束投票</button>
+        </div>
+      </div>
+
+      <div class="table-layout">
+        <section id="playerRing" class="player-ring" aria-label="同桌玩家"></section>
+        <section class="table-center">
+          <div class="deck-zone">
+            <div class="deck-card"><span>吉</span><small id="drawPileCount">108</small></div>
+            <div class="discard-card"><span>弃</span><small id="discardPileCount">0</small></div>
+          </div>
+          <div id="turnNotice" class="turn-notice">
+            <p>等待牌局开始</p>
+            <strong>吉吉杀</strong>
+          </div>
+          <div id="openBookPool" class="open-book-pool" hidden></div>
+        </section>
+      </div>
+
+      <section class="self-board">
+        <div id="selfIdentity" class="self-identity"></div>
+        <div class="self-zones">
+          <div id="equipmentZones" class="equipment-zones"></div>
+          <div id="delayedZone" class="delayed-zone"></div>
+          <div id="skillBar" class="skill-bar"></div>
+        </div>
+        <div class="turn-controls">
+          <button id="studyButton" class="secondary-button compact" type="button">刷夜复习</button>
+          <button id="endActionButton" class="primary-button compact" type="button">结束出牌</button>
+        </div>
+      </section>
+
+      <section class="hand-area">
+        <header><span>我的手牌</span><small id="handCountLabel">0 张</small></header>
+        <div id="handCards" class="hand-cards"></div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toastRegion" class="toast-region" aria-live="assertive"></div>
+
+  <dialog id="characterDialog" class="modal character-modal">
+    <div class="modal-heading"><div><p class="eyebrow">CHOOSE YOUR ROLE</p><h2>选择本局角色</h2></div><span id="characterTimer">60</span></div>
+    <p class="modal-copy">角色会公开给全桌；你的身份仍然只有自己知道。</p>
+    <div id="characterOptions" class="character-options"></div>
+  </dialog>
+
+  <dialog id="actionDialog" class="modal action-modal">
+    <form method="dialog">
+      <button class="modal-close" value="cancel" aria-label="关闭">×</button>
+    </form>
+    <div id="actionDialogBody"></div>
+  </dialog>
+
+  <dialog id="promptDialog" class="modal prompt-modal">
+    <div id="promptDialogBody"></div>
+  </dialog>
+
+  <dialog id="rulesDialog" class="modal rules-modal">
+    <form method="dialog"><button class="modal-close" value="cancel" aria-label="关闭">×</button></form>
+    <p class="eyebrow">QUICK RULES</p>
+    <h2>吉吉杀速查</h2>
+    <div class="rules-grid">
+      <article><h3>身份目标</h3><p><b>校长 / 班长</b>：清除逃课生并保护校长。<br><b>逃课生</b>：让校长绩点归零。<br><b>卷王</b>：清除所有人后最后击败校长。</p></article>
+      <article><h3>标准回合</h3><p>准备 → 判定 → 摸 2 张 → 出牌 → 弃至当前绩点 → 结束。每回合通常只能使用 1 张“点名”。</p></article>
+      <article><h3>基础攻防</h3><p><b>点名</b>使目标损失 1 绩点，目标可用<b>签到</b>抵消；<b>胶丸</b>回复绩点或救援挂科边缘角色。</p></article>
+      <article><h3>校园机制</h3><p>刷夜复习可消耗 1 绩点摸 2 张；第 8/16 周触发事件，熬过学期会提升绩点上限。</p></article>
+      <article><h3>距离与装备</h3><p>存活玩家按座次计算最短距离。宿舍改变攻击范围，教学楼与衣服防御，交通工具调整距离。</p></article>
+      <article><h3>待办事项</h3><p>延时知识牌在判定阶段结算；作业可能积压，早八、期末考试和挂科预警会打乱你的回合计划。</p></article>
+    </div>
+    <p class="rules-source">完整设计规则来自仓库 <code>rule.md</code>。</p>
+  </dialog>
+
+  <dialog id="logDialog" class="modal log-modal">
+    <form method="dialog"><button class="modal-close" value="cancel" aria-label="关闭">×</button></form>
+    <p class="eyebrow">CLASS RECORD</p><h2>牌局记录</h2>
+    <ol id="gameLog" class="game-log"></ol>
+  </dialog>
+
+  <dialog id="resultDialog" class="modal result-modal">
+    <div id="resultDialogBody"></div>
+  </dialog>
+
+  <script src="/platform/realtime.js?v=20260808.1"></script>
+  <script src="/games/jiji-kill/app.js?v=20260822.1" defer></script>
+</body>
+</html>

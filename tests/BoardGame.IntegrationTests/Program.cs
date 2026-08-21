@@ -39,13 +39,14 @@ using (var shellResponse = await http.GetAsync("/"))
         !shell.Contains("/platform/lobby.js?v=20260808.1", StringComparison.Ordinal) ||
         !shell.Contains("href=\"/uno\"", StringComparison.Ordinal) ||
         !shell.Contains("href=\"/who-is-bull-king\"", StringComparison.Ordinal) ||
+        !shell.Contains("href=\"/jiji-kill\"", StringComparison.Ordinal) ||
         !shell.Contains("id=\"lobbyJoinForm\"", StringComparison.Ordinal) ||
         !shell.Contains("id=\"lobbyIdentityDialog\"", StringComparison.Ordinal))
     {
         throw new InvalidOperationException("The game lobby was cacheable or referenced unversioned assets.");
     }
 }
-Console.WriteLine("PASS  game lobby disables stale caches and links to UNO");
+Console.WriteLine("PASS  game lobby disables stale caches and links to every playable game");
 
 using (var bullKingResponse = await http.GetAsync("/who-is-bull-king"))
 {
@@ -63,6 +64,23 @@ using (var bullKingResponse = await http.GetAsync("/who-is-bull-king"))
     }
 }
 Console.WriteLine("PASS  Who Is Bull King shell uses the platform room and identity flow");
+
+using (var jiJiKillResponse = await http.GetAsync("/jiji-kill"))
+{
+    jiJiKillResponse.EnsureSuccessStatusCode();
+    var shell = await jiJiKillResponse.Content.ReadAsStringAsync();
+    if (jiJiKillResponse.Headers.CacheControl?.NoStore != true ||
+        !shell.Contains("/games/jiji-kill/styles.css?v=20260822.1", StringComparison.Ordinal) ||
+        !shell.Contains("/games/jiji-kill/app.js?v=20260822.1", StringComparison.Ordinal) ||
+        !shell.Contains("/platform/realtime.js?v=20260808.1", StringComparison.Ordinal) ||
+        !shell.Contains("id=\"createRoomButton\"", StringComparison.Ordinal) ||
+        !shell.Contains("id=\"handCards\"", StringComparison.Ordinal) ||
+        !shell.Contains("id=\"promptDialog\"", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("The JiJi Kill Web shell was cacheable or missing versioned gameplay assets.");
+    }
+}
+Console.WriteLine("PASS  JiJi Kill Web shell exposes the versioned responsive game table");
 
 using (var unoResponse = await http.GetAsync("/uno"))
 {
@@ -305,7 +323,7 @@ await host.ExpectAsync(
     "new match started after every player readied again");
 Console.WriteLine("PASS  host started a new match after every player readied again");
 
-Console.WriteLine("\n21/21 integration checks passed.");
+Console.WriteLine("\n22/22 integration checks passed.");
 return 0;
 
 static async Task<GuestIdentity> CreateGuestAsync(HttpClient http, string name, string avatarId)

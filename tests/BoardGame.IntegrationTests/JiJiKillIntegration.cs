@@ -115,6 +115,9 @@ internal static class JiJiKillIntegration
                     state => HasGame(state, game => game.GetProperty("phase").GetString() == "action"),
                     "JiJi Kill draw choice resolved");
             }
+            var actionDeadline = Game(currentState).GetProperty("actionDeadlineUtc").GetDateTimeOffset();
+            if (actionDeadline <= DateTimeOffset.UtcNow.AddSeconds(80))
+                throw new InvalidOperationException("JiJi Kill action phase did not receive a fresh 90-second deadline.");
 
             await currentClient.SendAsync("end_action", new { });
             var afterEnd = await currentClient.ExpectStateAsync(

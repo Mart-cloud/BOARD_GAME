@@ -1,6 +1,6 @@
 # 好友牌局
 
-好友牌局是一个面向朋友聚会的在线桌游平台。目前正式提供 UNO 和谁是牛头王（6 nimmt! / Take 6），玩家通过浏览器进入统一大厅，设置昵称和头像后创建或加入牌局。
+好友牌局是一个面向朋友聚会的在线桌游平台。目前正式提供 UNO、谁是牛头王（6 nimmt! / Take 6）和吉吉杀，玩家通过浏览器进入统一大厅，设置昵称和头像后创建或加入牌局。
 
 项目只维护 Web 版本。Windows、Android 和 iOS 均通过现代浏览器访问，不再维护或发布原生客户端。
 
@@ -10,13 +10,14 @@
 |---|---|---:|---|
 | UNO | `/uno` | 2-10 人 | 可玩 |
 | 谁是牛头王 | `/who-is-bull-king` | 2-10 人 | 可玩 |
+| 吉吉杀 | `/jiji-kill` | 4-8 人 | 可玩 |
 
 首页 `/` 是统一游戏大厅。创建房间前先选择游戏；加入房间只需在大厅输入六位房间码，平台会识别房间所属游戏并跳转到对应牌桌。
 
 ## 平台能力
 
 - 统一游客身份：昵称和头像在大厅设置，由各游戏共享并实时同步。
-- 全局房间码：`RoomCodeRegistry` 为所有游戏分配同一命名空间内的房间码，两个游戏不会同时使用相同的有效房间码。
+- 全局房间码：`RoomCodeRegistry` 为所有游戏分配同一命名空间内的房间码，不同游戏不会同时使用相同的有效房间码。
 - 服务端权威：洗牌、发牌、行动验证、计时、计分和胜负均由 ASP.NET Core 服务端决定。
 - 私有状态：WebSocket 快照按玩家裁剪，其他玩家无法读取你的手牌。
 - 统一时间：服务端消息携带 `serverTimeUtc`，浏览器使用校准后的单调时钟显示倒计时，避免本机时钟不同步造成误判。
@@ -66,6 +67,22 @@ UNO 使用 108 张经典牌组，规则引擎位于 `src/BoardGame.Games.Uno`。
 
 规则模块说明见 `src/BoardGame.Games.WhoIsBullKing/README.md`，服务器模块说明见 `src/BoardGame.Server/Games/WhoIsBullKing/README.md`。
 
+## 吉吉杀
+
+吉吉杀是以校园生活重新设计的身份卡牌游戏。4–8 名玩家分别扮演校长、班长、逃课生或卷王，从 18 名角色中选择一名，通过点名、签到、知识牌、装备和角色技能围绕“绩点”展开对抗。
+
+当前 Web 版本包括：
+
+- 108 张标准牌、五个装备区域、延时知识牌、校园事件和牌堆重洗。
+- 校长公开、其他身份隐藏，按玩家裁剪身份、候选角色与手牌快照。
+- 准备、判定、摸牌、出牌、弃牌六阶段以及服务端操作倒计时。
+- 点名/签到、上课、群体检查、开卷考和挂科边缘救援的多人响应链。
+- 18 名角色、主要主动与锁定技能、刷夜复习、作业本、学期时间轴和觉醒技。
+- 断线重连、超时自动处理、全员结束投票及结束后重新准备开局。
+- 桌面与移动浏览器牌桌、角色选择、目标/弃牌选择、规则速查和牌局记录。
+
+完整设计文档见 `rule.md`；规则内核说明见 `src/BoardGame.Games.JiJiKill/README.md`，服务器协议说明见 `src/BoardGame.Server/Games/JiJiKill/README.md`。
+
 `temp_game/Take-6-` 仅保存最初的 Node.js/`ws` 项目作为参考，正式运行不会启动其中的服务器，也不会使用其中的 `node_modules`。
 
 ## 技术栈
@@ -88,12 +105,15 @@ src/
   BoardGame.Common/                       跨游戏实时策略
   BoardGame.Games.Uno/                    UNO 纯规则引擎
   BoardGame.Games.WhoIsBullKing/          谁是牛头王纯规则函数
+  BoardGame.Games.JiJiKill/               吉吉杀纯规则引擎
   BoardGame.Server/                       ASP.NET Core Web 服务
     Games/Uno/                            UNO 房间、计时与协议
     Games/WhoIsBullKing/                  谁是牛头王房间、计时与协议
+    Games/JiJiKill/                       吉吉杀房间、计时与协议
     wwwroot/platform/                     游戏大厅与共享浏览器代码
     wwwroot/games/uno/                    UNO Web 客户端
     wwwroot/games/who-is-bull-king/       谁是牛头王 Web 客户端
+    wwwroot/games/jiji-kill/              吉吉杀 Web 客户端
 tests/
   BoardGame.Tests/                        无网络规则测试
   BoardGame.IntegrationTests/             HTTP 与真实 WebSocket 集成检查
@@ -145,7 +165,7 @@ dotnet run --project src/BoardGame.Server/BoardGame.Server.csproj --urls http://
 .\scripts\test.ps1
 ```
 
-当前规则测试基线为 38 项。
+当前规则测试基线为 43 项。
 
 集成测试需要先启动服务：
 
@@ -165,7 +185,7 @@ dotnet run --project src/BoardGame.Server/BoardGame.Server.csproj --urls http://
 .\scripts\test-integration.ps1 -ServerUrl http://127.0.0.1:5090
 ```
 
-当前集成基线为 20 项，覆盖大厅、身份、全局房间码、UNO 双客户端通信、私有手牌、结束投票、重连和监控操作。
+当前集成基线为 22 项，覆盖大厅、身份、全局房间码、UNO 双客户端通信、吉吉杀 Web 入口、四客户端身份与手牌隔离、回合推进、结束投票、重连和监控操作。
 
 `scripts/visual-check-*.mjs` 使用 Playwright 检查桌面/移动布局和关键交互。其中 `visual-check-bull-king.mjs` 会运行两名真实浏览器玩家，覆盖身份同步、逐张计分、结算计时屏障、完整对局和重赛。
 

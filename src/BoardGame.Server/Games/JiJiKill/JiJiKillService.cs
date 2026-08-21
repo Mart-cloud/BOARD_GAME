@@ -340,8 +340,8 @@ public sealed class JiJiKillService
         room.EndVote = null;
         foreach (var candidate in orderedPlayers) candidate.Ready = false;
         room.UpdatedUtc = DateTimeOffset.UtcNow;
-        await BroadcastStateUnsafeAsync(room, "身份已分配，请选择角色");
         ScheduleActionDeadlineUnsafe(room);
+        await BroadcastStateUnsafeAsync(room, "身份已分配，请选择角色");
     }
 
     private async Task HandleGameCommandUnsafeAsync(
@@ -403,8 +403,8 @@ public sealed class JiJiKillService
             room.Status = "finished";
             foreach (var candidate in room.Players.Values) candidate.Ready = false;
         }
-        await BroadcastStateUnsafeAsync(room);
         ScheduleActionDeadlineUnsafe(room);
+        await BroadcastStateUnsafeAsync(room);
     }
 
     private async Task RequestEndGameUnsafeAsync(
@@ -536,8 +536,8 @@ public sealed class JiJiKillService
                     room.Status = "finished";
                     foreach (var player in room.Players.Values) player.Ready = false;
                 }
-                await BroadcastStateUnsafeAsync(room, "操作超时，服务器已自动处理");
                 ScheduleActionDeadlineUnsafe(room);
+                await BroadcastStateUnsafeAsync(room, "操作超时，服务器已自动处理");
             }
             finally
             {
